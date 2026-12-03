@@ -2,8 +2,8 @@
 
 * ``/admin/users``  — admin-only user lifecycle.
 * ``/admin/courses`` — instructor-owned course lifecycle. Course creation
-  side-effects provision per-course resources (blob container; SQLite dir
-  materializes lazily on first session). Course deletion tears them down.
+  side-effects provision per-course resources (blob container).
+  Course deletion tears them down.
 * ``/admin/courses/{cid}/enroll`` — instructor adds a student by email.
   If the email isn't on the system yet, a placeholder ``student`` row is
   created with ``sso_subject=NULL`` — it binds on first SSO login.
@@ -20,6 +20,7 @@ from typing import Optional
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
 from agentic_system.store import SystemStore
+from server.system_store import user_system_store
 from server.auth import (
     AuthedUser,
     require_admin,
@@ -52,9 +53,9 @@ router = APIRouter(prefix="/admin", tags=["admin"])
 async def create_user(
     body: UserCreate,
     request: Request,
-    _: AuthedUser = Depends(require_admin),
+    user: AuthedUser = Depends(require_admin),
 ):
-    store: SystemStore = request.app.state.system_store
+    store: SystemStore = user_system_store(request, user)
     if store.get_user_by_email(body.email) is not None:
         raise HTTPException(status_code=409, detail="Email already registered")
     row = {
@@ -72,9 +73,9 @@ async def create_user(
 @router.get("/users", response_model=list[UserOut])
 async def list_users(
     request: Request,
-    _: AuthedUser = Depends(require_admin),
+    user: AuthedUser = Depends(require_admin),
 ):
-    store: SystemStore = request.app.state.system_store
+    store: SystemStore = user_system_store(request, user)
     return [_user_out(u) for u in store.list_users()]
 
 
@@ -82,9 +83,9 @@ async def list_users(
 async def get_user(
     user_id: str,
     request: Request,
-    _: AuthedUser = Depends(require_admin),
+    user: AuthedUser = Depends(require_admin),
 ):
-    store: SystemStore = request.app.state.system_store
+    store: SystemStore = user_system_store(request, user)
     row = store.get_user(user_id)
     if row is None:
         raise HTTPException(status_code=404, detail="User not found")
@@ -95,9 +96,9 @@ async def get_user(
 async def delete_user(
     user_id: str,
     request: Request,
-    _: AuthedUser = Depends(require_admin),
+    user: AuthedUser = Depends(require_admin),
 ):
-    store: SystemStore = request.app.state.system_store
+    store: SystemStore = user_system_store(request, user)
     if store.get_user(user_id) is None:
         raise HTTPException(status_code=404, detail="User not found")
     store.delete_user(user_id)
@@ -110,7 +111,7 @@ async def create_course(
     request: Request,
     user: AuthedUser = Depends(require_instructor),
 ):
-    store: SystemStore = request.app.state.system_store
+    store: SystemStore = user_system_store(request, user)
 
     course_id = str(uuid.uuid4())
     names = derive_resource_names(
@@ -131,8 +132,6 @@ async def create_course(
         "search_index_name": names["search_index_name"],
         "search_indexer_name": names["search_indexer_name"],
         "search_datasource_name": names["search_datasource_name"],
-        "participant_db_path": None,
-        "guardian_db_path": None,
         "created_at": _now_iso(),
     }
 
@@ -153,8 +152,8 @@ async def create_course(
             logger.exception("Rollback of blob container failed for %s", course_id)
         raise
 
-    # Eagerly build the harness so SQLite files materialize and any
-    # configuration error surfaces here instead of on the first student turn.
+    # Eagerly build the MongoDB harness files so configuration errors
+    # surface here instead of on the first student turn.
     request.app.state.harnesses.get_or_create(course_id, row)
 
     return _course_out(row)
@@ -165,7 +164,7 @@ async def list_courses(
     request: Request,
     user: AuthedUser = Depends(require_instructor),
 ):
-    store: SystemStore = request.app.state.system_store
+    store: SystemStore = user_system_store(request, user)
     if user.role == "admin":
         rows = store.list_courses()
     else:
@@ -190,8 +189,9 @@ async def patch_course(
     request: Request,
     pair: tuple = Depends(require_course_instructor),
 ):
-    store: SystemStore = request.app.state.system_store
-    _, course = pair
+    user, course = pair
+    store: SystemStore = user_system_store(request, user)
+
     patch: dict = {}
     if body.name is not None:
         patch["name"] = body.name
@@ -207,8 +207,8 @@ async def delete_course(
     request: Request,
     pair: tuple = Depends(require_course_instructor),
 ):
-    store: SystemStore = request.app.state.system_store
-    _, course = pair
+    user, course = pair
+    store: SystemStore = user_system_store(request, user)
 
     request.app.state.harnesses.evict(course_id)
 
@@ -231,12 +231,12 @@ async def enroll_student(
     request: Request,
     pair: tuple = Depends(require_course_instructor),
 ):
-    store: SystemStore = request.app.state.system_store
-    _, _course = pair
+    instructor, _course = pair
+    store: SystemStore = user_system_store(request, instructor)
 
-    user = store.get_user_by_email(body.email)
-    if user is None:
-        user = {
+    student = store.get_user_by_email(body.email)
+    if student is None:
+        student = {
             "id": str(uuid.uuid4()),
             "email": body.email,
             "name": body.name,
@@ -244,14 +244,14 @@ async def enroll_student(
             "role": "student",
             "created_at": _now_iso(),
         }
-        store.insert_user(user)
+        store.insert_user(student)
         logger.info("Created placeholder student %s on enrollment", body.email)
 
     enrolled_at = _now_iso()
-    store.insert_enrollment(course_id, user["id"], enrolled_at)
+    store.insert_enrollment(course_id, student["id"], enrolled_at)
     return EnrollmentOut(
         course_id=course_id,
-        user=_user_out(user),
+        user=_user_out(student),
         enrolled_at=enrolled_at,
     )
 
@@ -265,7 +265,8 @@ async def list_enrollments(
     request: Request,
     pair: tuple = Depends(require_course_instructor),
 ):
-    store: SystemStore = request.app.state.system_store
+    instructor, _course = pair
+    store: SystemStore = user_system_store(request, instructor)
     return [_user_out(u) for u in store.list_enrolled_users(course_id)]
 
 
@@ -279,7 +280,9 @@ async def unenroll_student(
     request: Request,
     pair: tuple = Depends(require_course_instructor),
 ):
-    store: SystemStore = request.app.state.system_store
+    instructor, _course = pair
+    store: SystemStore = user_system_store(request, instructor)
+
     if not store.is_enrolled(course_id, user_id):
         raise HTTPException(status_code=404, detail="Enrollment not found")
     store.delete_enrollment(course_id, user_id)

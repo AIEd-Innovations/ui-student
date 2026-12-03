@@ -27,7 +27,6 @@ from fastapi.responses import StreamingResponse
 
 from agentic_system import LabHarness
 from server.auth import AuthedUser, require_course_member, require_user
-from server.migration import get_default_course
 from server.schemas import CreateSessionResponse, TurnRequest
 
 logger = logging.getLogger(__name__)
@@ -195,7 +194,7 @@ def _harness_for_course(request: Request, course: dict) -> LabHarness:
 
 
 def _default_harness(request: Request) -> LabHarness:
-    course = get_default_course(request.app.state.system_store)
+    course = request.app.state.default_course
     if course is None:
         raise HTTPException(
             status_code=503,

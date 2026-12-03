@@ -32,6 +32,9 @@ from fastapi import Depends, HTTPException, Request, status
 
 from agentic_system import SystemConfig
 from agentic_system.store import SystemStore
+from aied_db import Role
+from server.system_store import system_store_for, user_system_store
+
 
 logger = logging.getLogger(__name__)
 
@@ -52,9 +55,13 @@ def require_user(request: Request) -> AuthedUser:
     if the token is missing, invalid, or expired.
     """
     cfg: SystemConfig = request.app.state.config
-    store: SystemStore = request.app.state.system_store
 
     if cfg.dev_auth_bypass:
+        store = system_store_for(
+            request,
+            Role.AUTH,
+            actor_id="dev_auth_bypass",
+        )
         return _dev_bypass_user(store, cfg)
 
     token = _extract_bearer(request)
@@ -95,7 +102,7 @@ def require_course_member(
     Admin sees everything; the course instructor always sees their own;
     students must be enrolled. Returns (user, course_row).
     """
-    store: SystemStore = request.app.state.system_store
+    store: SystemStore = user_system_store(request, user)
     course = store.get_course(course_id)
     if course is None:
         raise HTTPException(status_code=404, detail="Course not found")
@@ -114,7 +121,7 @@ def require_course_instructor(
     user: AuthedUser = Depends(require_user),
 ) -> tuple[AuthedUser, dict]:
     """Like `require_course_member`, but only admins / the course instructor pass."""
-    store: SystemStore = request.app.state.system_store
+    store: SystemStore = user_system_store(request, user)
     course = store.get_course(course_id)
     if course is None:
         raise HTTPException(status_code=404, detail="Course not found")

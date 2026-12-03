@@ -2,13 +2,8 @@
 
 Two pieces:
 
-1. Seed an admin user. Source of truth is ``SystemConfig.admin_email``. If
-   that's not set, we drop a "legacy" admin so the default course still
-   has an owner (production deployments should set the env var).
-2. Seed a "default" course pointed at the legacy SQLite paths and the
-   legacy ``AZURE_*`` env vars. This keeps the existing un-prefixed routes
-   (``POST /api/v1/sessions`` etc.) working while the new multi-course
-   routes come online.
+1. Seed an admin user. Source of truth is ``SystemConfig.admin_email``.
+2. Seed a "default" course using the configured Azure resource name.
 
 Both steps run only when their target tables are empty — re-running the
 server is safe.
@@ -103,10 +98,7 @@ def _ensure_default_course(
     # was using. If those vars are empty, the per-course harness's KB will
     # collapse to NullKB and indexing routes will refuse with 503 — same as
     # the pre-multi-tenant behavior.
-    # Carry the legacy SQLite paths on the row so the registry's
-    # course-dir convention doesn't strand legacy data. Persisting them
-    # on the course row means later boots also keep reading the legacy
-    # files instead of materializing empty ones under data/courses/{id}/.
+
     course = {
         "id": course_id,
         "name": DEFAULT_COURSE_NAME,
@@ -116,17 +108,13 @@ def _ensure_default_course(
         "search_indexer_name": config.azure_search_indexer_name
             or f"course-{short}-indexer",
         "search_datasource_name": f"course-{short}-ds",
-        "participant_db_path": str(config.participant_db_path),
-        "guardian_db_path": str(config.guardian_db_path),
         "created_at": _now_iso(),
     }
     store.insert_course(course)
     logger.info(
-        "Bootstrapped default course %s (id=%s, container=%s, index=%s, "
-        "participant_db=%s, guardian_db=%s)",
+        "Bootstrapped default course %s (id=%s, container=%s, index=%s)",
         DEFAULT_COURSE_NAME, course_id,
         course["blob_container_name"], course["search_index_name"],
-        course["participant_db_path"], course["guardian_db_path"],
     )
     course["_newly_created"] = True
     return course

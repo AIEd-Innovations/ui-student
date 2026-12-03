@@ -20,7 +20,8 @@ import logging
 from fastapi import APIRouter, Request
 
 from agentic_system import SystemConfig
-from agentic_system.store import SystemStore
+from aied_db import Role
+from server.system_store import system_store_for
 from server.auth import (
     mint_session_jwt,
     resolve_or_create_user,
@@ -37,7 +38,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 @router.post("/cas/validate", response_model=CasValidateResponse)
 async def validate_cas(body: CasValidateRequest, request: Request):
     cfg: SystemConfig = request.app.state.config
-    store: SystemStore = request.app.state.system_store
+    store = system_store_for(request, Role.AUTH, actor_id="sso_auth",)
 
     def _do() -> str:
         identity = validate_cas_ticket(body.ticket, cfg)
@@ -65,7 +66,7 @@ async def validate_ms(body: MsValidateRequest, request: Request):
     same DB row.
     """
     cfg: SystemConfig = request.app.state.config
-    store: SystemStore = request.app.state.system_store
+    store = system_store_for(request, Role.AUTH, actor_id="sso_auth")
 
     def _do() -> str:
         identity = validate_ms_code(body.code, cfg)
