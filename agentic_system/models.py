@@ -34,6 +34,7 @@ class QuestionClassification(str, Enum):
     CLARIFICATION = "CLARIFICATION"
     DIRECT_SOLUTION = "DIRECT_SOLUTION"
     ANSWER_FARMING = "ANSWER_FARMING"
+    DATABASE_QUERY = "DATABASE_QUERY"
 
 
 class GuidanceLevel(str, Enum):
