@@ -16,12 +16,14 @@ from typing import Iterator, Optional
 
 SYSTEM_SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
-    id          TEXT PRIMARY KEY,
-    email       TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    name        TEXT NOT NULL DEFAULT '',
-    sso_subject TEXT UNIQUE,
-    role        TEXT NOT NULL CHECK (role IN ('admin','instructor','student')),
-    created_at  TEXT NOT NULL
+    id            TEXT PRIMARY KEY,
+    email         TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name          TEXT NOT NULL DEFAULT '',
+    sso_subject   TEXT UNIQUE,
+    role          TEXT NOT NULL CHECK (role IN ('admin','instructor','student')),
+    created_at    TEXT NOT NULL,
+    last_login_at TEXT,
+    login_count   INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_users_sso   ON users(sso_subject);
