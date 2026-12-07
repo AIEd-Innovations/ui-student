@@ -33,6 +33,7 @@ from server.routes.admin import router as admin_router
 from server.routes.auth import router as auth_router
 from server.routes.instructor import router as instructor_router
 from server.routes.student import router as student_router
+from server.routes.submissions import router as submissions_router
 from server.session_store import SessionRegistry, run_ttl_sweep
 
 load_dotenv()
@@ -130,5 +131,6 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="ADFEL Server", lifespan=lifespan)
 app.include_router(auth_router, prefix="/api/v1")
 app.include_router(student_router, prefix="/api/v1")
+app.include_router(submissions_router, prefix="/api/v1")
 app.include_router(instructor_router, prefix="/api/v1")
 app.include_router(admin_router, prefix="/api/v1")

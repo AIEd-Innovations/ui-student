@@ -133,3 +133,14 @@ class EnrollmentOut(BaseModel):
     course_id: str
     user: UserOut
     enrolled_at: str
+
+
+# ----------------------------------------------------------- submissions
+class SubmitFile(BaseModel):
+    filename: str
+    content: str
+
+
+class SubmitRequest(BaseModel):
+    files: list[SubmitFile] = Field(min_length=1)
+    comment: str = ""
