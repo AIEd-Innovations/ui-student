@@ -1,4 +1,4 @@
-"""Per-course Azure resource + local-directory provisioning.
+"""Per-course Azure resource provisioning + legacy directory cleanup.
 
 `create_course_resources` is called when a new course is being created;
 `delete_course_resources` is its inverse. We only auto-manage the **blob
@@ -61,7 +61,7 @@ def delete_course_resources(
         "search_datasource_name": course["search_datasource_name"],
     }
 
-    # 1. Per-course SQLite directory.
+    # 1. Clean up any leftover directory from the legacy SQLite implementation.
     course_dir = Path(data_root) / "courses" / course["id"]
     if course_dir.exists():
         try:

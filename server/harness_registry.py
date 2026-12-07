@@ -2,9 +2,8 @@
 
 The server holds one ``HarnessRegistry`` and asks it for a harness whenever
 a request is scoped to a course (e.g. ``POST /api/v1/courses/{id}/sessions``).
-Each entry is constructed once and cached — it carries the course's own
-SQLite stores (``data/courses/{id}/{participant,guardian}.db``) and its
-own Azure AI Search index name, derived from the base ``SystemConfig`` via
+Each entry is constructed once and cached. Participant and guardian data are stored in MongoDB scoped by course_id.
+Azure AI Search index name, derived from the base ``SystemConfig`` via
 ``dataclasses.replace`` (no env reads here — that rule still belongs to
 ``SystemConfig.from_env``).
 """
@@ -14,8 +13,9 @@ from __future__ import annotations
 import logging
 import threading
 from dataclasses import replace
-from pathlib import Path
 from typing import Optional
+
+from aied_db.stores import MongoGuardianStore, MongoParticipantStore
 
 from agentic_system import LabHarness, SystemConfig
 
@@ -25,9 +25,10 @@ logger = logging.getLogger(__name__)
 class HarnessRegistry:
     """Thread-safe cache: course_id → LabHarness."""
 
-    def __init__(self, *, base_config: SystemConfig, data_root: Path) -> None:
+    def __init__(self, *, base_config: SystemConfig, participant_db, guardian_db,) -> None:
         self._base = base_config
-        self._data_root = Path(data_root)
+        self._participant_db = participant_db
+        self._guardian_db = guardian_db
         self._cache: dict[str, LabHarness] = {}
         self._lock = threading.Lock()
 
@@ -49,18 +50,10 @@ class HarnessRegistry:
             self._cache.clear()
 
     def _build_for_course(self, course_id: str, course: dict) -> LabHarness:
-        course_dir = self._data_root / "courses" / course_id
-        participant_db = Path(
-            course.get("participant_db_path") or (course_dir / "participant.db")
-        )
-        guardian_db = Path(
-            course.get("guardian_db_path") or (course_dir / "guardian.db")
-        )
+
         per_course_cfg = replace(
             self._base,
             course_id=course_id,
-            participant_db_path=participant_db,
-            guardian_db_path=guardian_db,
             azure_search_index=course.get("search_index_name", self._base.azure_search_index),
             azure_search_indexer_name=course.get(
                 "search_indexer_name", self._base.azure_search_indexer_name
@@ -69,13 +62,21 @@ class HarnessRegistry:
                 "blob_container_name", self._base.azure_blob_container
             ),
         )
+
+
         logger.info(
             "Building LabHarness for course %s (kb_index=%s container=%s)",
             course_id,
             per_course_cfg.azure_search_index or "<none>",
             per_course_cfg.azure_blob_container or "<none>",
         )
-        return LabHarness.build(config=per_course_cfg)
+
+        participant_store = MongoParticipantStore(self._participant_db, course_id=course_id)
+        guardian_store = MongoGuardianStore(self._guardian_db, course_id=course_id)
+
+        return LabHarness.build(config=per_course_cfg,
+                                participant_store=participant_store,
+                                guardian_store=guardian_store)
 
     # ----- helpers for routes -----------------------------------------------
     def peek(self, course_id: str) -> Optional[LabHarness]:

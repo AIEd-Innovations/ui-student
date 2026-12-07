@@ -11,3 +11,6 @@ PyJWT>=2.8,<3
 httpx>=0.28.0,<1
 opentelemetry-sdk>=1.20.0
 opentelemetry-exporter-otlp-proto-grpc>=1.20.0
+
+# Shared Mongodb layer
+aied-db @ git+https://github.com/AIEd-Innovations/databases.git@f23f7717b6af26898e74548a3ed38be58f2a7d86

@@ -20,7 +20,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from agentic_system import LabHarness, SystemConfig
 from server.auth import AuthedUser, require_course_instructor, require_instructor
 from server.indexing import get_indexer_status, run_indexer, upload_blob
-from server.migration import get_default_course
 from server.schemas import FileResult, IndexerStatusResponse, UploadResponse
 
 logger = logging.getLogger(__name__)
@@ -158,7 +157,7 @@ async def _indexer_status(config: SystemConfig) -> IndexerStatusResponse:
 
 
 def _default_harness(request: Request) -> LabHarness:
-    course = get_default_course(request.app.state.system_store)
+    course = request.app.state.default_course
     if course is None:
         raise HTTPException(
             status_code=503,
