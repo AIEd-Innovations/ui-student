@@ -243,6 +243,44 @@
     #upload-btn:hover { border-color: #4f46e5; color: #a5b4fc; }
     #upload-btn.loaded { border-color: #22c55e; color: #86efac; }
 
+    #lab-btn {
+        background: none;
+        border: 1px solid #2a2a2a;
+        border-radius: 8px;
+        padding: 6px 12px;
+        font-size: 12px;
+        color: #888;
+        cursor: pointer;
+        white-space: nowrap;
+        max-width: 180px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    #lab-btn:hover { border-color: #4f46e5; color: #a5b4fc; }
+    #lab-btn.loaded { border-color: #22c55e; color: #86efac; }
+
+    #lab-form { display: flex; gap: 8px; margin-bottom: 8px; }
+    #lab-form[hidden] { display: none; }
+    #lab-key {
+        flex: 1;
+        min-width: 0;
+        background: #1a1a1a;
+        color: #e5e5e5;
+        border: 1px solid #2a2a2a;
+        border-radius: 8px;
+        padding: 8px 12px;
+        font-size: 13px;
+    }
+    #lab-open {
+        background: #4f46e5;
+        color: #fff;
+        border: 0;
+        border-radius: 8px;
+        padding: 8px 14px;
+        font-size: 13px;
+        cursor: pointer;
+    }
+
     #user-display {
         font-size: 11px;
         color: #555;
@@ -314,6 +352,7 @@
     <span id="user-display"></span>
     <input type="file" id="pdf-input" accept=".pdf" style="display:none" onchange="loadPDF(this)">
     <button id="upload-btn" onclick="document.getElementById('pdf-input').click()">Upload Lab PDF</button>
+    <button id="lab-btn" onclick="toggleLabForm()">Add Lab Key</button>
     <button id="logout-btn" onclick="signOut()">Sign out</button>
 </header>
 
@@ -334,6 +373,11 @@
 <div id="toast"></div>
 
 <div id = "input-area">
+    <form id="lab-form" onsubmit="openLab(event)" hidden>
+        <input id="lab-key" type="text" maxlength="600" autocomplete="off" aria-label="Lab key"
+               placeholder="Paste the lab key from your instructor">
+        <button type="submit" id="lab-open">Open lab</button>
+    </form>
     <form id="input-form" onsubmit="sendMessage(event)">
         <textarea
         id="question"
@@ -360,6 +404,8 @@
     // ---- state ------------------------------------------------------------------
     const history = [];
     let ragContext = '';
+    let labContext = '';
+    let pdfContext = '';
     let sessionState  = { question_count: 0, violation_count: 0, escalated: false };
     let hintLevels    = [];
     let learningSummary = 'No prior context.';
@@ -388,6 +434,7 @@
         } catch (_) {}
         // Restore saved session after auth confirmed
         _loadFromStorage();
+        _restoreLab();
         _restoreMessages();
     })();
 
@@ -464,19 +511,87 @@
                 text += content.items.map(s => s.str).join(' ') + '\n';
             }
             // Keep first 6000 chars — enough context, small enough payload
-            ragContext = text.trim().slice(0, 6000);
+            pdfContext = text.trim().slice(0, 6000);
+            _updateContext();
             status.textContent = file.name + ' loaded (' + pdf.numPages + ' pages)';
             status.className = 'ready';
             btn.textContent = file.name.length > 20 ? file.name.slice(0, 18) + '…' : file.name;
             btn.className = 'loaded';
         } catch (err) {
             status.textContent = 'Could not read PDF — try another file.';
-            ragContext = '';
+            pdfContext = '';
+            _updateContext();
         }
         input.value = '';
     }
 
-    // (state declared above)
+    // ---- lab key ----------------------------------------------------------------
+    // The lab's spec and quiz questions go to the tutor with each question, like a PDF.
+    function _updateContext() {
+        ragContext = [labContext, pdfContext].filter(Boolean).join('\n\n');
+    }
+
+    function _labText(lab) {
+        const questions = lab.quiz.map((q, i) => `${i + 1}. (${q.points} pts) ${q.question}`).join('\n');
+        return `${lab.title}\n\n${lab.spec_markdown}` + (questions ? `\n\nQuiz\n${questions}` : '');
+    }
+
+    function _useLab(lab) {
+        const text = _labText(lab);
+        labContext = text.slice(0, 6000);
+        _updateContext();
+        const btn = document.getElementById('lab-btn');
+        btn.textContent = lab.title;
+        btn.className = 'loaded';
+        appendMessage('assistant', text);
+    }
+
+    function _restoreLab() {
+        try {
+            const lab = JSON.parse(localStorage.getItem('adfel_lab') || 'null');
+            if (lab) _useLab(lab);
+        } catch (_) {}
+    }
+
+    function toggleLabForm() {
+        const form = document.getElementById('lab-form');
+        form.hidden = !form.hidden;
+        if (!form.hidden) document.getElementById('lab-key').focus();
+    }
+
+    async function openLab(e) {
+        e.preventDefault();
+        const input  = document.getElementById('lab-key');
+        const button = document.getElementById('lab-open');
+        const key = input.value.trim();
+        if (!key) return;
+        button.disabled = true;
+        try {
+            const res = await fetch('/api/lab', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ key }),
+            });
+            if (res.status === 401) {
+                window.location.replace('/login');
+                return;
+            }
+            const data = await res.json();
+            if (!res.ok) {
+                showToast(data.error || 'That lab could not be opened.', 5000);
+                return;
+            }
+            try { localStorage.setItem('adfel_lab', JSON.stringify(data)); } catch (_) {}
+            _useLab(data);
+            input.value = '';
+            document.getElementById('lab-form').hidden = true;
+        } catch (_) {
+            showToast('Connection error. Please check your network and try again.', 5000);
+        } finally {
+            button.disabled = false;
+        }
+    }
 
     function autoResize(el) {
         el.style.height = 'auto';

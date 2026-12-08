@@ -207,6 +207,10 @@ in local dev. Set `CAS_MOCK=1` (plus `SESSION_JWT_SECRET` and
 `CHAINLIT_AUTH_SECRET`) in `.env` to run the full CAS login flow locally
 without a live Cal Poly IdP.
 
+## Opening a lab with a key (Vercel site)
+
+A student presses **Add Lab Key** and pastes the key their instructor copied from the instructor dashboard. `api/lab.py` checks the student is signed in and asks the Curriculum Designer for the lab; its spec and quiz questions are shown and sent to the tutor with each question. `CURRICULUM_URL` overrides which Curriculum Designer is asked (default: the deployed one).
+
 ## Environment variables
 
 All env reads happen in `SystemConfig.from_env()` (`agentic_system/config.py`)

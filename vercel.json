@@ -26,6 +26,10 @@
             "use": "@vercel/python"
         },
         {
+            "src": "api/lab.py",
+            "use": "@vercel/python"
+        },
+        {
             "src": "api/turn.py",
             "use": "@vercel/python",
             "config": {
@@ -58,6 +62,10 @@
         {
             "src": "/api/logout",
             "dest": "/api/logout.py"
+        },
+        {
+            "src": "/api/lab",
+            "dest": "/api/lab.py"
         },
         {
             "src": "/api/turn",
