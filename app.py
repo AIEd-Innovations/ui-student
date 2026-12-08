@@ -319,8 +319,26 @@ async def on_start() -> None:
     await cl.Message(content=intro).send()
 
 
+# Mirrors server/schemas.py:MAX_MESSAGE_CHARS (the client can't import from
+# server/). The server enforces it with a 422; this check just lets us tell
+# the student why instead of showing a generic error.
+MAX_MESSAGE_CHARS = 2000
+
+
+def _too_long_notice(length: int) -> str:
+    return (
+        f"That message is {length:,} characters — the limit is "
+        f"{MAX_MESSAGE_CHARS:,}. Try trimming it to the part you're stuck on "
+        "(e.g. the relevant function or the last few lines of the error)."
+    )
+
+
 @cl.on_message
 async def on_message(message: cl.Message) -> None:
+    if len(message.content) > MAX_MESSAGE_CHARS:
+        await cl.Message(content=_too_long_notice(len(message.content))).send()
+        return
+
     session_id: str | None = cl.user_session.get("session_id")
     if session_id is None:
         await on_start()
@@ -357,7 +375,17 @@ async def on_message(message: cl.Message) -> None:
 
                     event_type = None
 
-    except (httpx.HTTPStatusError, httpx.RequestError):
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 422:
+            # Server-side cap rejected the message (e.g. limits drifted).
+            await cl.Message(content=_too_long_notice(len(message.content))).send()
+            return
+        logger.exception("Request to server failed")
+        await cl.Message(
+            content="Sorry — something went wrong on my side. Please try again."
+        ).send()
+        return
+    except httpx.RequestError:
         logger.exception("Request to server failed")
         await cl.Message(
             content="Sorry — something went wrong on my side. Please try again."
