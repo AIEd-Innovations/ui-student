@@ -341,6 +341,44 @@
     }
     #pdf-status.ready { color: #4ade80; }
 
+    /* ---- tutor column: notes tied to the lab rather than chat bubbles ---- */
+    #tutor-head { padding: 12px 24px; border-bottom: 1px solid #1e1e1e; }
+    #tutor-head strong { display: block; font-size: 14px; color: #f0f0f0; }
+    #looking-at { font-size: 12px; color: #a5b4fc; }
+    .avatar { display: none; }
+    .message, .message.user, .message.assistant { align-self: stretch; flex-direction: column; max-width: 780px; }
+    .message .bubble, .message.user .bubble, .message.assistant .bubble {
+        max-width: 100%;
+        border-radius: 8px;
+        border: 0;
+        border-left: 3px solid #4f46e5;
+        background: #1a1a1a;
+        color: #e5e5e5;
+    }
+    .message.user .bubble { border-left-color: #555; background: transparent; }
+    .message .bubble.error { border-left-color: #f87171; background: #2d1b1b; color: #f87171; }
+    .bubble[data-who]::before {
+        content: attr(data-who);
+        display: block;
+        font-size: 11px;
+        font-weight: 600;
+        color: #888;
+        margin-bottom: 4px;
+    }
+    #chips { display: flex; flex-wrap: wrap; gap: 8px; max-width: 780px; margin: 0 auto 10px; }
+    #chips:empty { display: none; }
+    .dots { display: inline-flex; gap: 6px; margin-right: 10px; vertical-align: middle; }
+    .dots button {
+        width: 22px; height: 22px;
+        border-radius: 50%;
+        border: 1px solid #444;
+        background: transparent;
+        color: #aaa;
+        font-size: 11px;
+        cursor: pointer;
+    }
+    .dots button.done { background: #14532d; border-color: #22c55e; color: #bbf7d0; }
+
     /* ---- lab panel: Lab and Quiz tabs beside the chat ---- */
     #workspace { flex: 1; display: flex; min-height: 0; }
     #chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -453,6 +491,10 @@
     </div>
 </section>
 <div id="chat">
+<div id="tutor-head">
+    <strong>Lab tutor</strong>
+    <span id="looking-at" aria-live="polite">Hints only. Open a lab to work on it together.</span>
+</div>
 <div id="messages">
     <div class="welcome" id = "welcome">
         <div class="icon">💡</div>
@@ -475,10 +517,11 @@
                placeholder="Paste the lab key from your instructor">
         <button type="submit" id="lab-open">Open lab</button>
     </form>
+    <div id="chips"></div>
     <form id="input-form" onsubmit="sendMessage(event)">
         <textarea
         id="question"
-        placeholder="Ask about the lab..."
+        placeholder="Ask your tutor..."
         rows="1"
         maxlength="2000"
         onkeydown="handleKey(event)"
@@ -582,7 +625,7 @@
         const welcome = document.getElementById('welcome');
         if (welcome) welcome.remove();
         for (let i = 0; i < history.length; i += 2) {
-            if (history[i])   appendMessage('user',      history[i].content,   false, false, true);
+            if (history[i])   appendMessage('user',      history[i].shown || history[i].content,   false, false, true);
             if (history[i+1]) appendMessage('assistant', history[i+1].content, false, false, true);
         }
         scrollBottom();
@@ -675,10 +718,89 @@
     }
 
     function _showProgress() {
-        const done = openedLab.quiz.filter(q => (labWork.answers[q.id] || '').trim()).length;
-        document.getElementById('progress').textContent =
-            openedLab.quiz.length ? `${done} of ${openedLab.quiz.length} answered` : '';
+        const quiz = openedLab.quiz;
+        const progress = document.getElementById('progress');
+        progress.textContent = '';
+        if (!quiz.length) return;
+        const dots = document.createElement('span');
+        dots.className = 'dots';
+        let done = 0;
+        quiz.forEach((q, i) => {
+            const answered = Boolean((labWork.answers[q.id] || '').trim());
+            done += answered;
+            const dot = document.createElement('button');
+            dot.type = 'button';
+            dot.textContent = i + 1;
+            dot.className = answered ? 'done' : '';
+            dot.title = `Go to question ${i + 1}` + (answered ? ' (answered)' : '');
+            dot.onclick = () => { showTab('quiz'); document.getElementById('answer-' + i).focus(); };
+            dots.append(dot);
+        });
+        progress.append(dots, `${done} of ${quiz.length} answered`);
     }
+
+    // ---- what the tutor is looking at, and one-click prompts about it ------------
+    let focusId = 'work';     // 'work' or a quiz question id
+    let highlighted = '';     // text the student has selected in the lab spec
+
+    function _focusLabel() {
+        if (!openedLab) return '';
+        const number = openedLab.quiz.findIndex(q => q.id === focusId) + 1;
+        return number ? `Question ${number}` : 'Lab task';
+    }
+
+    function _setFocus(id) {
+        focusId = id;
+        _showChips();
+    }
+
+    function _showChips() {
+        const chips = document.getElementById('chips');
+        chips.textContent = '';
+        if (!openedLab) return;
+        document.getElementById('looking-at').textContent = 'Looking at: ' + _focusLabel();
+        const index = openedLab.quiz.findIndex(q => q.id === focusId);
+        const about = index >= 0
+            ? `quiz question ${index + 1}: "${openedLab.quiz[index].question.slice(0, 300)}"`
+            : 'the lab task';
+        const prompts = [
+            ['Explain it simply', `Explain in plain words what ${about} is asking me to do. Do not give me the answer.`],
+            ['Quiz me', `Ask me one short question to check that I understand ${about}. Wait for my reply.`],
+            ['What next?', `Based on what I have written so far, what should I try next on ${about}? Do not give me the answer.`],
+        ];
+        if (highlighted) {
+            prompts.unshift(['Explain highlighted text', `Explain this part of the lab in plain words:\n"${highlighted}"`]);
+        }
+        for (const [label, prompt] of prompts) {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'suggestion-btn';
+            chip.textContent = label;
+            chip.onclick = () => {
+                if (document.getElementById('send-btn').disabled) return;
+                const box = document.getElementById('question');
+                const draft = box.value;
+                box.value = prompt;
+                const shown = label === 'Explain highlighted text'
+                    ? `Explain this: "${highlighted.length > 80 ? highlighted.slice(0, 80) + '…' : highlighted}"`
+                    : label;
+                sendMessage(new Event('submit'), shown);
+                box.value = draft;     // keep anything the student was typing
+            };
+            chips.append(chip);
+        }
+    }
+
+    document.addEventListener('selectionchange', () => {
+        const selection = window.getSelection();
+        const spec = document.getElementById('lab-spec');
+        const inSpec = selection.anchorNode && spec.contains(selection.anchorNode);
+        const text = inSpec ? selection.toString().trim().slice(0, 600) : '';
+        if (text !== highlighted) {
+            highlighted = text;
+            _showChips();
+        }
+    });
 
     // Hint and Check buttons: the tutor's reply appears beside the work, not in the chat.
     async function askAbout(id, kind, button) {
@@ -713,6 +835,9 @@
             document.getElementById('tab-' + tab).setAttribute('aria-selected', String(tab === name));
             document.getElementById('body-' + tab).hidden = tab !== name;
         }
+        if (!openedLab) return;
+        if (name === 'lab') _setFocus('work');
+        else if (focusId === 'work' && openedLab.quiz.length) _setFocus(openedLab.quiz[0].id);
     }
 
     function _useLab(lab) {
@@ -737,6 +862,7 @@
             answer.placeholder = 'Your answer';
             answer.value = labWork.answers[q.id] || '';
             answer.oninput = saveWork;
+            answer.onfocus = () => _setFocus(q.id);
             const actions = document.createElement('div');
             actions.className = 'actions';
             for (const [kind, text] of [['hint', 'Hint'], ['check', 'Check my answer']]) {
@@ -761,6 +887,8 @@
         const btn = document.getElementById('lab-btn');
         btn.textContent = lab.title;
         btn.className = 'loaded';
+        document.getElementById('welcome')?.remove();
+        _setFocus('work');
     }
 
     function _restoreLab() {
@@ -834,7 +962,7 @@
         el.scrollTop = el.scrollHeight;
     }
 
-    function appendMessage(role, content, isError = false, isRejected = false, noScroll = false) {
+    function appendMessage(role, content, isError = false, isRejected = false, noScroll = false, about = '') {
         const welcome = document.getElementById('welcome');
         if (welcome) welcome.remove();
 
@@ -848,6 +976,7 @@
         const bubble = document.createElement('div');
         bubble.className = 'bubble' + (isError ? ' error' : '') + (isRejected ? ' rejected' : '');
         bubble.textContent = content;
+        bubble.dataset.who = (role === 'user' ? 'You' : 'Tutor') + (about ? ' · ' + about : '');
 
         wrap.appendChild(avatar);
         wrap.appendChild(bubble);
@@ -906,7 +1035,7 @@
                 body: JSON.stringify({
                     question,
                     session_state: sessionState,
-                    conversation_history: history.slice(-12),
+                    conversation_history: history.slice(-12).map(({ role, content }) => ({ role, content })),
                     learning_summary: learningSummary,
                     hint_levels: hintLevels,
                     rag_context: ragContext,
@@ -938,7 +1067,7 @@
         }
     }
 
-    async function sendMessage(e) {
+    async function sendMessage(e, shown = '') {
         e.preventDefault();
         const ta  = document.getElementById('question');
         const btn = document.getElementById('send-btn');
@@ -949,7 +1078,8 @@
         ta.style.height = 'auto';
         btn.disabled = true;
 
-        appendMessage('user', question);
+        const about = _focusLabel();
+        appendMessage('user', shown || question, false, false, false, about);
 
         showTyping();
 
@@ -960,7 +1090,7 @@
             appendMessage('assistant', data.error, true);
         } else if (data) {
             const isRejected = data.guidance_level === 'REJECTED';
-            appendMessage('assistant', data.response, false, isRejected);
+            appendMessage('assistant', data.response, false, isRejected, false, about);
 
             // Show violation notice after the response
             if (data.violation_detected && data.violation_type) {
@@ -969,7 +1099,7 @@
 
             // Only append to history if not rejected
             if (!isRejected) {
-                history.push({ role: 'user', content: question });
+                history.push({ role: 'user', content: question, shown });
                 history.push({ role: 'assistant', content: data.response });
                 _saveToStorage();
             }
