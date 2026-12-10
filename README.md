@@ -132,9 +132,11 @@ adfel_agentic_system/
 │   ├── main.py                  App + lifespan (builds LabHarness)
 │   ├── schemas.py               Pydantic request/response models
 │   ├── session_store.py         In-memory session registry with TTL
+│   ├── roster_csv.py            Roster CSV parsing for bulk enrollment
 │   └── routes/
 │       ├── student.py           Session + turn endpoints (SSE streaming)
-│       └── instructor.py        Stub for future dashboard routes
+│       ├── instructor.py        Stub for future dashboard routes
+│       └── admin.py             Users, courses, enrollment (incl. CSV bulk enroll)
 ├── agentic_system/              UI-agnostic core package
 │   ├── __init__.py              Public re-exports
 │   ├── api.py                   LabHarness facade — single public entry point
@@ -257,6 +259,76 @@ live on both processes; `SESSION_JWT_SECRET` is server-side; `CHAINLIT_AUTH_SECR
 is client-side. For local dev set `CAS_MOCK=1` on both (no live IdP needed).
 Real endpoints come from a Cal Poly ITS project request — see the deployment
 section.
+
+## Enrolling students
+
+Instructors enroll students into a course either one at a time or in bulk
+from a roster CSV. Students who haven't signed in yet get a placeholder
+account that links to their Cal Poly login the first time they sign in.
+
+### Exporting a roster from Canvas
+
+Canvas has a built-in roster report that works with bulk enrollment as-is:
+
+1. Open your course in Canvas.
+2. Click **Course Analytics**.
+3. Click **Reports**.
+4. Click **Run Report** next to **Class Roster**, then **Run Report** again
+   to confirm.
+5. The file downloads as `roster MM-DD-YYYY.csv`. Upload it unchanged; there
+   is no need to open or edit it first.
+
+The export's columns are `Student Name, Student ID, Student SIS ID, Email,
+Section Name`. Bulk enrollment uses `Email` and `Student Name` and ignores
+the rest. A student listed under more than one section (e.g. lecture and
+lab) is enrolled once.
+
+### Any other CSV
+
+Any UTF-8 CSV with a header row works as long as it has an `email` column.
+A `name` column is optional. Header names are case-insensitive, column order
+doesn't matter, and extra columns are ignored:
+
+```csv
+email,name
+jdoe@calpoly.edu,Jane Doe
+asmith@calpoly.edu,Alex Smith
+```
+
+Limits: 1 MiB and 1000 students per file. Excel's "CSV UTF-8" format is
+fine; plain "CSV" from older Excel versions may not be UTF-8 and will be
+rejected.
+
+### Uploading
+
+Send the file as the `file` field of a multipart upload. Only the course's
+instructor can call this:
+
+```bash
+curl -X POST "$ADFEL_SERVER_URL/api/v1/admin/courses/<course_id>/enroll/csv" \
+  -H "Authorization: Bearer <session token>" \
+  -F "file=@roster 12-09-2026.csv"
+```
+
+The response reports every row, so one bad row doesn't block the rest:
+
+```json
+{
+  "course_id": "...",
+  "enrolled": ["jdoe@calpoly.edu"],
+  "already_enrolled": ["asmith@calpoly.edu"],
+  "created_users": ["jdoe@calpoly.edu"],
+  "errors": [{"line": 7, "email": "not-an-email", "detail": "Invalid email address"}]
+}
+```
+
+Re-uploading the same roster (for example after adds/drops) is safe:
+students already in the course are listed under `already_enrolled`. Students
+who dropped are not removed; unenroll them with
+`DELETE /api/v1/admin/courses/<course_id>/enrollments/<user_id>`.
+
+To enroll a single student, `POST /api/v1/admin/courses/<course_id>/enroll`
+with `{"email": "...", "name": "..."}`.
 
 ## Policy at a glance
 
