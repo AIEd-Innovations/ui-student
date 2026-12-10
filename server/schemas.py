@@ -142,6 +142,20 @@ class EnrollmentOut(BaseModel):
     enrolled_at: str
 
 
+class BulkEnrollRowError(BaseModel):
+    line: int  # line number in the uploaded CSV
+    email: str
+    detail: str
+
+
+class BulkEnrollResponse(BaseModel):
+    course_id: str
+    enrolled: list[str]  # emails newly enrolled by this upload
+    already_enrolled: list[str]  # emails that were already in the course
+    created_users: list[str]  # subset of enrolled: placeholder accounts created
+    errors: list[BulkEnrollRowError]
+
+
 # ----------------------------------------------------------- submissions
 class SubmitFile(BaseModel):
     filename: str
