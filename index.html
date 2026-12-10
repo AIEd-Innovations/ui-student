@@ -378,6 +378,8 @@
         cursor: pointer;
     }
     .dots button.done { background: #14532d; border-color: #22c55e; color: #bbf7d0; }
+    .dots button.current { outline: 2px solid #818cf8; outline-offset: 1px; }
+
 
     /* ---- lab panel: Lab and Quiz tabs beside the chat ---- */
     #workspace { flex: 1; display: flex; min-height: 0; }
@@ -446,10 +448,32 @@
     .feedback:empty { display: none; }
     .saved-note { font-size: 12px; color: #777; margin-bottom: 14px; }
 
-    @media (max-width: 800px) {
+    @media (max-width: 640px) {
         #workspace { flex-direction: column; }
         #lab-panel { width: 100%; height: 50%; border-right: 0; border-bottom: 1px solid #2a2a2a; }
     }
+    /* ---- calmer lab view: one thing at a time ---- */
+    .tabs { gap: 20px; padding: 0 28px; }
+    .tab, .tab[aria-selected="true"] { background: none; border: 0; border-radius: 0; padding: 14px 0 12px; border-bottom: 2px solid transparent; }
+    .tab[aria-selected="true"] { color: #fff; border-bottom-color: #818cf8; }
+    .tab-body { padding: 24px 28px; }
+    .tab-body > * { max-width: 640px; }
+    #lab-spec { margin-bottom: 28px; white-space: normal; }
+    #lab-spec h3 { font-size: 13px; color: #888; margin: 18px 0 4px; }
+    #lab-spec p { white-space: pre-wrap; min-height: 8px; }
+    .question label { font-size: 16px; font-weight: 500; margin-bottom: 14px; }
+    .question[hidden] { display: none; }
+    .question-meta { font-size: 12px; color: #777; margin-bottom: 6px; }
+    .actions { margin: -8px 0 16px; }
+    .feedback { background: none; margin-bottom: 20px; padding: 2px 14px; }
+    #quiz-nav { display: flex; justify-content: space-between; margin-top: 8px; }
+    #quiz-nav button { background: none; border: 0; color: #a5b4fc; font: inherit; font-size: 13px; cursor: pointer; }
+    #quiz-nav button:disabled { color: #444; cursor: default; }
+    .save-note { padding: 8px 28px; font-size: 11px; color: #666; }
+    .message .bubble, .message.user .bubble, .message.assistant .bubble { background: none; padding: 2px 14px; }
+    .message.user .bubble { color: #aaa; }
+    #chips .suggestion-btn { padding: 4px 12px; font-size: 12px; }
+    body.has-lab #upload-btn, body.has-lab #pdf-status:not(.ready) { display: none; }
 </style>
 </head>
 <body>
@@ -477,18 +501,21 @@
         <h2 id="lab-title"></h2>
         <div id="lab-spec"></div>
         <label for="work">My work</label>
-        <p class="saved-note">Saved in this browser. The tutor can read it. It is not submitted to your instructor.</p>
         <textarea id="work" maxlength="3000" placeholder="Write or paste your work here" oninput="saveWork()"></textarea>
         <div class="actions">
-            <button type="button" onclick="askAbout('work', 'hint', this)">Hint on where to go next</button>
+            <button type="button" onclick="askAbout('work', 'hint', this)">Hint</button>
             <button type="button" onclick="askAbout('work', 'check', this)">Check my work</button>
         </div>
         <div class="feedback" id="feedback-work" aria-live="polite"></div>
     </div>
     <div class="tab-body" id="body-quiz" role="tabpanel" hidden>
-        <p class="saved-note">Answers are saved in this browser. The tutor can read them. They are not submitted to your instructor.</p>
         <div id="quiz-list"></div>
+        <div id="quiz-nav">
+            <button type="button" id="prev-q" onclick="showQuestion(qIndex - 1)">← Previous</button>
+            <button type="button" id="next-q" onclick="showQuestion(qIndex + 1)">Next →</button>
+        </div>
     </div>
+    <p class="save-note">Saved in this browser and visible to the tutor. Not submitted to your instructor.</p>
 </section>
 <div id="chat">
 <div id="tutor-head">
@@ -721,6 +748,7 @@
         const quiz = openedLab.quiz;
         const progress = document.getElementById('progress');
         progress.textContent = '';
+        document.getElementById('quiz-nav').hidden = !quiz.length;
         if (!quiz.length) return;
         const dots = document.createElement('span');
         dots.className = 'dots';
@@ -731,12 +759,36 @@
             const dot = document.createElement('button');
             dot.type = 'button';
             dot.textContent = i + 1;
-            dot.className = answered ? 'done' : '';
+            dot.className = (answered ? 'done ' : '') + (i === qIndex && !document.getElementById('body-quiz').hidden ? 'current' : '');
             dot.title = `Go to question ${i + 1}` + (answered ? ' (answered)' : '');
-            dot.onclick = () => { showTab('quiz'); document.getElementById('answer-' + i).focus(); };
+            dot.onclick = () => { qIndex = i; showTab('quiz'); };
             dots.append(dot);
         });
-        progress.append(dots, `${done} of ${quiz.length} answered`);
+        progress.append(dots);
+    }
+
+    let qIndex = 0;   // the one quiz question on screen
+    function showQuestion(i) {
+        const items = document.querySelectorAll('#quiz-list .question');
+        if (!items.length) return;
+        qIndex = Math.max(0, Math.min(i, items.length - 1));
+        items.forEach((item, n) => { item.hidden = n !== qIndex; });
+        document.getElementById('prev-q').disabled = qIndex === 0;
+        document.getElementById('next-q').disabled = qIndex === items.length - 1;
+        _setFocus(openedLab.quiz[qIndex].id);
+        _showProgress();
+    }
+
+    // Spec headings and plain paragraphs, built as text nodes so nothing is run as HTML.
+    function _renderSpec(markdown) {
+        const spec = document.getElementById('lab-spec');
+        spec.textContent = '';
+        for (const line of markdown.split('\n')) {
+            const heading = line.match(/^#{1,6}\s+(.*)/);
+            const el = document.createElement(heading ? 'h3' : 'p');
+            el.textContent = (heading ? heading[1] : line).replace(/\*\*/g, '');
+            if (heading || el.textContent || spec.lastChild?.textContent) spec.append(el);
+        }
     }
 
     // ---- what the tutor is looking at, and one-click prompts about it ------------
@@ -764,9 +816,7 @@
             ? `quiz question ${index + 1}: "${openedLab.quiz[index].question.slice(0, 300)}"`
             : 'the lab task';
         const prompts = [
-            ['Explain it simply', `Explain in plain words what ${about} is asking me to do. Do not give me the answer.`],
             ['Quiz me', `Ask me one short question to check that I understand ${about}. Wait for my reply.`],
-            ['What next?', `Based on what I have written so far, what should I try next on ${about}? Do not give me the answer.`],
         ];
         if (highlighted) {
             prompts.unshift(['Explain highlighted text', `Explain this part of the lab in plain words:\n"${highlighted}"`]);
@@ -836,8 +886,8 @@
             document.getElementById('body-' + tab).hidden = tab !== name;
         }
         if (!openedLab) return;
-        if (name === 'lab') _setFocus('work');
-        else if (focusId === 'work' && openedLab.quiz.length) _setFocus(openedLab.quiz[0].id);
+        if (name === 'lab') { _setFocus('work'); _showProgress(); }
+        else showQuestion(qIndex);
     }
 
     function _useLab(lab) {
@@ -846,7 +896,7 @@
         try { Object.assign(labWork, JSON.parse(localStorage.getItem(_workKey()) || '{}')); } catch (_) {}
 
         document.getElementById('lab-title').textContent = lab.title;
-        document.getElementById('lab-spec').textContent = lab.spec_markdown;
+        _renderSpec(lab.spec_markdown);
         document.getElementById('work').value = labWork.work;
 
         const list = document.getElementById('quiz-list');
@@ -854,7 +904,7 @@
         lab.quiz.forEach((q, i) => {
             const label = document.createElement('label');
             label.htmlFor = 'answer-' + i;
-            label.textContent = `${i + 1}. (${q.points} pts) ${q.question}`;
+            label.textContent = q.question;
             const answer = document.createElement('textarea');
             answer.id = 'answer-' + i;
             answer.dataset.id = q.id;
@@ -877,12 +927,20 @@
             feedback.id = 'feedback-' + i;
             feedback.setAttribute('aria-live', 'polite');
             feedback.textContent = labWork.feedback[q.id] || '';
-            list.append(label, answer, actions, feedback);
+            const item = document.createElement('div');
+            item.className = 'question';
+            const meta = document.createElement('p');
+            meta.className = 'question-meta';
+            meta.textContent = `Question ${i + 1} of ${lab.quiz.length} · ${q.points} pts`;
+            item.append(meta, label, answer, actions, feedback);
+            list.append(item);
         });
 
         document.getElementById('feedback-work').textContent = labWork.feedback.work || '';
         _showProgress();
         document.getElementById('lab-panel').hidden = false;
+        document.body.classList.add('has-lab');
+        qIndex = 0;
         showTab('lab');
         const btn = document.getElementById('lab-btn');
         btn.textContent = lab.title;
