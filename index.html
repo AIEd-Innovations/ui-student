@@ -340,6 +340,78 @@
         min-height: 14px;
     }
     #pdf-status.ready { color: #4ade80; }
+
+    /* ---- lab panel: Lab and Quiz tabs beside the chat ---- */
+    #workspace { flex: 1; display: flex; min-height: 0; }
+    #chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    #lab-panel {
+        width: 62%;
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        border-right: 1px solid #2a2a2a;
+    }
+    #lab-panel[hidden], .tab-body[hidden] { display: none; }
+    .tabs { display: flex; gap: 8px; padding: 12px 16px; border-bottom: 1px solid #1e1e1e; }
+    .tab {
+        background: #1a1a1a;
+        color: #aaa;
+        border: 1px solid #2a2a2a;
+        border-radius: 8px;
+        padding: 6px 16px;
+        font-size: 13px;
+        font-family: inherit;
+        cursor: pointer;
+    }
+    .tab[aria-selected="true"] { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    .tab-body { flex: 1; overflow-y: auto; padding: 16px 20px; font-size: 14px; line-height: 1.6; }
+    .tab-body h2 { font-size: 18px; margin-bottom: 12px; color: #f0f0f0; }
+    #lab-spec { white-space: pre-wrap; word-break: break-word; margin-bottom: 20px; }
+    .tab-body label { display: block; font-weight: 600; margin-bottom: 6px; white-space: pre-wrap; }
+    .tab-body textarea {
+        width: 100%;
+        min-height: 90px;
+        resize: vertical;
+        background: #1a1a1a;
+        color: #e5e5e5;
+        border: 1px solid #2a2a2a;
+        border-radius: 8px;
+        padding: 10px 12px;
+        font: inherit;
+        margin-bottom: 18px;
+    }
+    .tab-body textarea:focus { outline: none; border-color: #4f46e5; }
+    #work { min-height: 180px; }
+    #progress { margin-left: auto; align-self: center; font-size: 12px; color: #888; }
+    .actions { display: flex; gap: 8px; margin: -10px 0 12px; }
+    .actions button {
+        background: #1a1a1a;
+        color: #a5b4fc;
+        border: 1px solid #2a2a2a;
+        border-radius: 8px;
+        padding: 6px 12px;
+        font-size: 12px;
+        font-family: inherit;
+        cursor: pointer;
+    }
+    .actions button:hover { border-color: #4f46e5; }
+    .actions button:disabled { color: #555; cursor: wait; }
+    .feedback {
+        white-space: pre-wrap;
+        background: #1e1a3a;
+        border-left: 3px solid #4f46e5;
+        border-radius: 6px;
+        padding: 10px 14px;
+        margin-bottom: 22px;
+        font-size: 13px;
+    }
+    .feedback:empty { display: none; }
+    .saved-note { font-size: 12px; color: #777; margin-bottom: 14px; }
+
+    @media (max-width: 800px) {
+        #workspace { flex-direction: column; }
+        #lab-panel { width: 100%; height: 50%; border-right: 0; border-bottom: 1px solid #2a2a2a; }
+    }
 </style>
 </head>
 <body>
@@ -356,6 +428,31 @@
     <button id="logout-btn" onclick="signOut()">Sign out</button>
 </header>
 
+<main id="workspace">
+<section id="lab-panel" aria-label="Lab and quiz" hidden>
+    <div class="tabs" role="tablist">
+        <button type="button" class="tab" role="tab" id="tab-lab" aria-selected="true" onclick="showTab('lab')">Lab</button>
+        <button type="button" class="tab" role="tab" id="tab-quiz" aria-selected="false" onclick="showTab('quiz')">Quiz</button>
+        <span id="progress" aria-live="polite"></span>
+    </div>
+    <div class="tab-body" id="body-lab" role="tabpanel">
+        <h2 id="lab-title"></h2>
+        <div id="lab-spec"></div>
+        <label for="work">My work</label>
+        <p class="saved-note">Saved in this browser. The tutor can read it. It is not submitted to your instructor.</p>
+        <textarea id="work" maxlength="3000" placeholder="Write or paste your work here" oninput="saveWork()"></textarea>
+        <div class="actions">
+            <button type="button" onclick="askAbout('work', 'hint', this)">Hint on where to go next</button>
+            <button type="button" onclick="askAbout('work', 'check', this)">Check my work</button>
+        </div>
+        <div class="feedback" id="feedback-work" aria-live="polite"></div>
+    </div>
+    <div class="tab-body" id="body-quiz" role="tabpanel" hidden>
+        <p class="saved-note">Answers are saved in this browser. The tutor can read them. They are not submitted to your instructor.</p>
+        <div id="quiz-list"></div>
+    </div>
+</section>
+<div id="chat">
 <div id="messages">
     <div class="welcome" id = "welcome">
         <div class="icon">💡</div>
@@ -396,6 +493,8 @@
     <div id="char-counter"></div>
     <p id="pdf-status" class="hint-text">Cal Poly Student UI - Powered by Lab Companion</p>
 </div>
+</div>
+</main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
     pdfjsLib.GlobalWorkerOptions.workerSrc =
@@ -404,8 +503,10 @@
     // ---- state ------------------------------------------------------------------
     const history = [];
     let ragContext = '';
-    let labContext = '';
     let pdfContext = '';
+    let openedLab  = null;                       // the lab shown in the panel
+    let labWork    = { work: '', answers: {}, feedback: {} };  // typed work and tutor feedback
+    let userEmail  = '';
     let sessionState  = { question_count: 0, violation_count: 0, escalated: false };
     let hintLevels    = [];
     let learningSummary = 'No prior context.';
@@ -428,6 +529,7 @@
             }
             if (r.ok) {
                 const user = await r.json();
+                userEmail = user.email || '';
                 const el = document.getElementById('user-display');
                 if (el) el.textContent = user.name || user.email || '';
             }
@@ -437,6 +539,15 @@
         _restoreLab();
         _restoreMessages();
     })();
+
+    // An expired session must not throw away unfinished work; signing out does.
+    function _clearSession() {
+        try {
+            Object.keys(localStorage)
+                .filter(k => !k.startsWith('adfel_work:'))
+                .forEach(k => localStorage.removeItem(k));
+        } catch (_) {}
+    }
 
     function signOut() {
         try { localStorage.clear(); } catch (_) {}
@@ -526,24 +637,130 @@
     }
 
     // ---- lab key ----------------------------------------------------------------
-    // The lab's spec and quiz questions go to the tutor with each question, like a PDF.
-    function _updateContext() {
-        ragContext = [labContext, pdfContext].filter(Boolean).join('\n\n');
+    // The tutor reads the lab, the quiz and what the student has typed on every question,
+    // so nothing has to be copied between the panel and the chat.
+    function _labText() {
+        if (!openedLab) return '';
+        const quiz = openedLab.quiz;
+        const room = Math.floor(4000 / Math.max(quiz.length, 1));
+        const questions = quiz.map((q, i) => {
+            const answer = (labWork.answers[q.id] || '').trim();
+            return `${i + 1}. (${q.points} pts) ${q.question}\n`
+                + `Student's current answer: ${answer ? answer.slice(0, room) : '(not answered yet)'}`;
+        }).join('\n');
+        const work = labWork.work.trim();
+        return [
+            `${openedLab.title}\n\n${openedLab.spec_markdown}`.slice(0, 5000),
+            questions ? `Quiz (with what the student has written so far)\n${questions}` : '',
+            work ? `The student's own work on the lab so far\n${work}` : '',
+        ].filter(Boolean).join('\n\n');
     }
 
-    function _labText(lab) {
-        const questions = lab.quiz.map((q, i) => `${i + 1}. (${q.points} pts) ${q.question}`).join('\n');
-        return `${lab.title}\n\n${lab.spec_markdown}` + (questions ? `\n\nQuiz\n${questions}` : '');
+    function _updateContext() {
+        ragContext = [_labText(), pdfContext].filter(Boolean).join('\n\n');
+    }
+
+    function _workKey() { return `adfel_work:${userEmail}:${openedLab.lab_id}`; }
+
+    function saveWork() {
+        if (!openedLab) return;
+        labWork.work = document.getElementById('work').value;
+        document.querySelectorAll('#quiz-list textarea').forEach(t => { labWork.answers[t.dataset.id] = t.value; });
+        _storeWork();
+        _showProgress();
+    }
+
+    function _storeWork() {
+        try { localStorage.setItem(_workKey(), JSON.stringify(labWork)); } catch (_) {}
+    }
+
+    function _showProgress() {
+        const done = openedLab.quiz.filter(q => (labWork.answers[q.id] || '').trim()).length;
+        document.getElementById('progress').textContent =
+            openedLab.quiz.length ? `${done} of ${openedLab.quiz.length} answered` : '';
+    }
+
+    // Hint and Check buttons: the tutor's reply appears beside the work, not in the chat.
+    async function askAbout(id, kind, button) {
+        const number = openedLab.quiz.findIndex(q => q.id === id) + 1;
+        const target = number ? `quiz question ${number}: "${openedLab.quiz[number - 1].question.slice(0, 300)}"` : 'the lab task';
+        const written = (id === 'work' ? labWork.work : labWork.answers[id] || '').trim();
+        const box = document.getElementById(id === 'work' ? 'feedback-work' : 'feedback-' + (number - 1));
+
+        if (kind === 'check' && !written) {
+            box.textContent = 'Write something first, then ask for a check.';
+            return;
+        }
+        const question = kind === 'hint'
+            ? `Give me one hint for ${target}. Do not give me the answer.`
+                + (written ? `\n\nWhat I have so far:\n${written.slice(0, 1400)}` : '')
+            : `Without giving me the answer, tell me what is solid and what is missing in my attempt at ${target}, `
+                + `then ask me one question.\n\nMy attempt:\n${written.slice(0, 1400)}`;
+
+        button.disabled = true;
+        box.textContent = 'Thinking...';
+        const data = await _turn(question);
+        button.disabled = false;
+        if (!data) return;
+        if (data.error) { box.textContent = data.error; return; }
+        box.textContent = data.response;
+        labWork.feedback[id] = data.response;
+        _storeWork();
+    }
+
+    function showTab(name) {
+        for (const tab of ['lab', 'quiz']) {
+            document.getElementById('tab-' + tab).setAttribute('aria-selected', String(tab === name));
+            document.getElementById('body-' + tab).hidden = tab !== name;
+        }
     }
 
     function _useLab(lab) {
-        const text = _labText(lab);
-        labContext = text.slice(0, 6000);
-        _updateContext();
+        openedLab = lab;
+        labWork = { work: '', answers: {}, feedback: {} };
+        try { Object.assign(labWork, JSON.parse(localStorage.getItem(_workKey()) || '{}')); } catch (_) {}
+
+        document.getElementById('lab-title').textContent = lab.title;
+        document.getElementById('lab-spec').textContent = lab.spec_markdown;
+        document.getElementById('work').value = labWork.work;
+
+        const list = document.getElementById('quiz-list');
+        list.textContent = '';
+        lab.quiz.forEach((q, i) => {
+            const label = document.createElement('label');
+            label.htmlFor = 'answer-' + i;
+            label.textContent = `${i + 1}. (${q.points} pts) ${q.question}`;
+            const answer = document.createElement('textarea');
+            answer.id = 'answer-' + i;
+            answer.dataset.id = q.id;
+            answer.maxLength = 2000;
+            answer.placeholder = 'Your answer';
+            answer.value = labWork.answers[q.id] || '';
+            answer.oninput = saveWork;
+            const actions = document.createElement('div');
+            actions.className = 'actions';
+            for (const [kind, text] of [['hint', 'Hint'], ['check', 'Check my answer']]) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.textContent = text;
+                button.onclick = () => askAbout(q.id, kind, button);
+                actions.append(button);
+            }
+            const feedback = document.createElement('div');
+            feedback.className = 'feedback';
+            feedback.id = 'feedback-' + i;
+            feedback.setAttribute('aria-live', 'polite');
+            feedback.textContent = labWork.feedback[q.id] || '';
+            list.append(label, answer, actions, feedback);
+        });
+
+        document.getElementById('feedback-work').textContent = labWork.feedback.work || '';
+        _showProgress();
+        document.getElementById('lab-panel').hidden = false;
+        showTab('lab');
         const btn = document.getElementById('lab-btn');
         btn.textContent = lab.title;
         btn.className = 'loaded';
-        appendMessage('assistant', text);
     }
 
     function _restoreLab() {
@@ -678,21 +895,9 @@
         if (el) el.remove();
     }
 
-    async function sendMessage(e) {
-        e.preventDefault();
-        const ta  = document.getElementById('question');
-        const btn = document.getElementById('send-btn');
-        const question = ta.value.trim();
-        if (!question) return;
-
-        ta.value = '';
-        ta.style.height = 'auto';
-        btn.disabled = true;
-
-        appendMessage('user', question);
-
-        showTyping();
-
+    // Returns the tutor's reply, {error} to show the student, or null when signed out.
+    async function _turn(question) {
+        _updateContext();   // include whatever is in the lab panel right now
         try {
             const res = await fetch('/api/turn', {
                 method: 'POST',
@@ -709,51 +914,65 @@
             });
 
             if (res.status === 401) {
-                removeTyping();
                 showToast('Session expired — redirecting to sign in…');
-                try { localStorage.clear(); } catch (_) {}
+                _clearSession();
                 setTimeout(() => window.location.replace('/login'), 1500);
-                return;
+                return null;
             }
-
             if (res.status === 429) {
-                removeTyping();
-                showToast('Slow down — please wait a moment before sending another message.');
-                btn.disabled = false;
-                ta.focus();
-                return;
+                return { error: 'Slow down — please wait a moment before asking again.' };
             }
 
             const data = await res.json();
-            removeTyping();
-
-            if (data.status === 'completed' && data.response) {
-                const isRejected = data.guidance_level === 'REJECTED';
-                appendMessage('assistant', data.response, false, isRejected);
-
-                // Update round-tripped state
-                if (data.session_state)    sessionState    = data.session_state;
-                if (data.hint_levels)      hintLevels      = data.hint_levels;
-                if (data.learning_summary) learningSummary = data.learning_summary;
-
-                // Show violation notice after the response
-                if (data.violation_detected && data.violation_type) {
-                    appendViolationNotice(data.violation_type);
-                }
-
-                // Only append to history if not rejected
-                if (!isRejected) {
-                    history.push({ role: 'user', content: question });
-                    history.push({ role: 'assistant', content: data.response });
-                }
-
-                _saveToStorage();
-            } else {
-                appendMessage('assistant', data.error || 'Something went wrong. Please try again.', true);
+            if (data.status !== 'completed' || !data.response) {
+                return { error: data.error || 'Something went wrong. Please try again.' };
             }
-        } catch (err) {
-            removeTyping();
-            appendMessage('assistant', 'Connection error. Please check your network and try again.', true);
+            // Update round-tripped state
+            if (data.session_state)    sessionState    = data.session_state;
+            if (data.hint_levels)      hintLevels      = data.hint_levels;
+            if (data.learning_summary) learningSummary = data.learning_summary;
+            _saveToStorage();
+            return data;
+        } catch (_) {
+            return { error: 'Connection error. Please check your network and try again.' };
+        }
+    }
+
+    async function sendMessage(e) {
+        e.preventDefault();
+        const ta  = document.getElementById('question');
+        const btn = document.getElementById('send-btn');
+        const question = ta.value.trim();
+        if (!question) return;
+
+        ta.value = '';
+        ta.style.height = 'auto';
+        btn.disabled = true;
+
+        appendMessage('user', question);
+
+        showTyping();
+
+        const data = await _turn(question);
+        removeTyping();
+
+        if (data && data.error) {
+            appendMessage('assistant', data.error, true);
+        } else if (data) {
+            const isRejected = data.guidance_level === 'REJECTED';
+            appendMessage('assistant', data.response, false, isRejected);
+
+            // Show violation notice after the response
+            if (data.violation_detected && data.violation_type) {
+                appendViolationNotice(data.violation_type);
+            }
+
+            // Only append to history if not rejected
+            if (!isRejected) {
+                history.push({ role: 'user', content: question });
+                history.push({ role: 'assistant', content: data.response });
+                _saveToStorage();
+            }
         }
 
         btn.disabled = false;

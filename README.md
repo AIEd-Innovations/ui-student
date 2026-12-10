@@ -209,7 +209,7 @@ without a live Cal Poly IdP.
 
 ## Opening a lab with a key (Vercel site)
 
-A student presses **Add Lab Key** and pastes the key their instructor copied from the instructor dashboard. `api/lab.py` checks the student is signed in and asks the Curriculum Designer for the lab; its spec and quiz questions are shown and sent to the tutor with each question. `CURRICULUM_URL` overrides which Curriculum Designer is asked (default: the deployed one).
+A student presses **Add Lab Key** and pastes the key their instructor copied from the instructor dashboard. `api/lab.py` checks the student is signed in and asks the Curriculum Designer for the lab; the spec and quiz open in **Lab** and **Quiz** tabs beside the chat. The student types work and answers there; the tutor gets the lab, the quiz and what has been typed with each question. **Hint** and **Check my answer** buttons put the tutor's reply under the question itself; each press counts toward the session's question limit. That work is saved in the browser only (per account and lab) and is not submitted anywhere. `CURRICULUM_URL` overrides which Curriculum Designer is asked (default: the deployed one).
 
 ## Environment variables
 
