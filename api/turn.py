@@ -176,7 +176,7 @@ _load("guardian",      os.path.join(_GA,  "guardian.py"))
 _load("lab_companion", os.path.join(_LC,  "lab_companion.py"))
 _load("participant",   os.path.join(_PA,  "participant.py"))
 
-from llm import GatewayLLM
+from llm import NativeLLM
 from guardian import Guardian
 from lab_companion import LabCompanion as _LabCompanion
 from participant import ParticipantAgent
@@ -199,7 +199,7 @@ VERIFIER_MAX_RETRIES = 1
 SUMMARIZE_EVERY = 3
 
 
-def _build_agents(llm: GatewayLLM) -> tuple[Guardian, LabCompanion, ParticipantAgent]:
+def _build_agents(llm: NativeLLM) -> tuple[Guardian, LabCompanion, ParticipantAgent]:
     return Guardian(llm=llm), LabCompanion(llm=llm), ParticipantAgent(llm=llm)
 
 
@@ -216,7 +216,7 @@ def _handle_turn(body: dict) -> dict:
     learning_summary = body.get("learning_summary", "No prior context.")
     hint_levels     = body.get("hint_levels") or []
 
-    llm = GatewayLLM.from_env()
+    llm = NativeLLM.from_env()
     guardian, companion, participant = _build_agents(llm)
 
     # ------------------------------------------------------------------ 1. validate
