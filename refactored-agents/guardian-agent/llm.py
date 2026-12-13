@@ -1,4 +1,4 @@
-"""Vercel AI Gateway adapter for the standalone Guardian."""
+"""Direct LLM adapter (OpenAI-compatible) for the standalone Guardian."""
 
 from __future__ import annotations
 
@@ -8,24 +8,31 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 
-GATEWAY_URL = "https://ai-gateway.vercel.sh/v1/chat/completions"
-DEFAULT_MODEL = "google/gemini-2.5-flash"
-
-
-class GatewayLLM:
-    def __init__(self, *, api_key: str, model: str = DEFAULT_MODEL, opener=None) -> None:
+class NativeLLM:
+    def __init__(self, *, api_key: str, base_url: str, model: str, opener=None) -> None:
         if not api_key:
-            raise ValueError("AI Gateway credentials are missing")
+            raise ValueError("LLM_API_KEY is missing")
+        if not base_url:
+            raise ValueError("LLM_BASE_URL is missing")
+        if not model:
+            raise ValueError("LLM_MODEL is missing")
         self._api_key = api_key
+        self._base_url = base_url.rstrip("/")
         self._model = model
         self._opener = opener or urlopen
 
     @classmethod
-    def from_env(cls) -> "GatewayLLM":
-        key = os.getenv("AI_GATEWAY_API_KEY") or os.getenv("VERCEL_OIDC_TOKEN")
+    def from_env(cls) -> "NativeLLM":
+        key = os.getenv("LLM_API_KEY", "")
+        base_url = os.getenv("LLM_BASE_URL", "")
+        model = os.getenv("LLM_MODEL", "")
         if not key:
-            raise ValueError("Set AI_GATEWAY_API_KEY for local use")
-        return cls(api_key=key, model=os.getenv("AI_GATEWAY_MODEL", DEFAULT_MODEL))
+            raise ValueError("LLM_API_KEY is missing")
+        if not base_url:
+            raise ValueError("LLM_BASE_URL is missing")
+        if not model:
+            raise ValueError("LLM_MODEL is missing")
+        return cls(api_key=key, base_url=base_url, model=model)
 
     def complete(self, messages: list[dict], *, temperature: float = 0.0,
                  max_tokens: int = 400, json_mode: bool = True,
@@ -42,8 +49,9 @@ class GatewayLLM:
                 "json_schema": response_schema,
             }
         payload = json.dumps(body).encode("utf-8")
+        url = f"{self._base_url}/chat/completions"
         request = Request(
-            GATEWAY_URL,
+            url,
             data=payload,
             headers={
                 "Authorization": f"Bearer {self._api_key}",
@@ -60,18 +68,22 @@ class GatewayLLM:
                 detail = error.get("message", "") if isinstance(error, dict) else str(error)
             except (ValueError, OSError):
                 detail = ""
-            message = f"AI Gateway returned HTTP {exc.code}"
+            message = f"LLM returned HTTP {exc.code}"
             if detail:
                 message += f": {detail[:300]}"
             raise RuntimeError(message) from exc
         except URLError as exc:
-            raise RuntimeError("Could not reach AI Gateway") from exc
+            raise RuntimeError("Could not reach LLM endpoint") from exc
 
         try:
             content = result["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:
-            raise RuntimeError("AI Gateway returned an unexpected response") from exc
+            raise RuntimeError("LLM returned an unexpected response") from exc
         if not isinstance(content, str) or not content.strip():
             finish_reason = result.get("choices", [{}])[0].get("finish_reason", "unknown")
-            raise RuntimeError(f"AI Gateway returned an empty response (finish_reason: {finish_reason})")
+            raise RuntimeError(f"LLM returned an empty response (finish_reason: {finish_reason})")
         return content.strip()
+
+
+# Backwards-compatibility alias
+GatewayLLM = NativeLLM
