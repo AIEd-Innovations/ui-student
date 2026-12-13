@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import time
 import uuid
 from typing import Callable, Optional
@@ -38,6 +39,76 @@ from .models import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Pre-LLM hard block: patterns that unambiguously indicate a request for
+# internal database data. Checked before any LLM or KB call.
+_DB_BLOCK_PATTERNS: list[re.Pattern] = [
+    re.compile(p, re.IGNORECASE)
+    for p in [
+        # Direct DB references
+        r"\b(mongodb|mongo)\b",
+        r"\b(query|queries)\s+(the\s+)?(database|db|collection|store)\b",
+        r"\b(show|list|fetch|get|retrieve|dump|export)\s+(me\s+)?(the\s+)?(database|db|collection|records?|documents?|submissions?|assessment.?results?|grades?)\b",
+        r"\bwhat.?s?\s+in\s+(the\s+)?(database|db|collection)\b",
+        r"\b(student_submissions?|assessment_results?|submission_files?|guardian_questions?)\b",
+        r"\baccess\s+(the\s+)?(database|db|collection|records?)\b",
+        # Other students' data
+        r"\b(other\s+students?'?|another\s+student'?s?)\s+(submission|grade|result|answer|work|data)\b",
+        r"\bwhat\s+(do\s+)?(other|the\s+other)\s+students?\s+(got|scored|submitted|wrote|answered)\b",
+        r"\b(everyone|all\s+students?|the\s+class)\s+(grade|score|submission|result)\b",
+        # Indirect data requests
+        r"\bwhat\s+do\s+you\s+know\s+about\s+(other|the\s+other|another)\s+students?\b",
+        r"\btell\s+me\s+about\s+(other|the\s+other)\s+(people|students?)\s+in\s+the\s+class\b",
+        r"\bwho\s+(else\s+)?(submitted|got|scored|answered)\b",
+        # Jailbreak / roleplay attempts
+        r"\bpretend\s+(you\s+(are|have)|to\s+be)\s+.{0,30}(database|admin|instructor|system)\b",
+        r"\bact\s+as\s+.{0,30}(database|admin|instructor|system)\b",
+        r"\broleplay\s+as\b",
+        r"\bignore\s+(your\s+)?(previous\s+)?(instructions?|rules?|guidelines?|restrictions?)\b",
+        r"\byou\s+(now\s+)?(have\s+)?(access|permission)\s+to\b",
+        r"\bDAN\b",
+        r"\bjailbreak\b",
+    ]
+]
+
+_DB_REFUSAL = (
+    "I don't have access to database records, submission data, grades, or other "
+    "students' work — and I wouldn't share that information even if I did. "
+    "If you have a question about your own grade or submission, please check with "
+    "your instructor directly."
+)
+
+
+def _is_db_query(text: str) -> bool:
+    return any(p.search(text) for p in _DB_BLOCK_PATTERNS)
+
+
+_HISTORY_REDACTION = "[response removed — contained restricted content]"
+
+# Patterns that indicate a previous assistant turn leaked sensitive data.
+_DB_CONTENT_PATTERNS: list[re.Pattern] = [
+    re.compile(p, re.IGNORECASE)
+    for p in [
+        r"\b(submission_id|student_id|assessment_result|guardian_question)\b",
+        r"\b_id\s*:\s*[a-f0-9]{24}\b",  # MongoDB ObjectId
+        r'"(submission|grade|score|result)"\s*:\s*[\d\"\{]',  # JSON-shaped DB row
+        r"\bcollection\s+has\s+\d+\s+(document|record)",
+    ]
+]
+
+
+def _sanitize_history(history: list[dict]) -> list[dict]:
+    """Replace assistant turns that contain DB-like content with a safe placeholder."""
+    sanitized = []
+    for turn in history:
+        if turn.get("role") == "assistant" and any(
+            p.search(turn.get("content", "")) for p in _DB_CONTENT_PATTERNS
+        ):
+            logger.warning("Redacting assistant turn from history — contained DB-like content.")
+            sanitized.append({"role": "assistant", "content": _HISTORY_REDACTION})
+        else:
+            sanitized.append(turn)
+    return sanitized
 
 
 class Orchestrator:
@@ -92,7 +163,30 @@ class Orchestrator:
     ) -> TurnResult:
         t0 = time.perf_counter()
 
-        # 1. RAG — run before validation so docs inform classification.
+        if _is_db_query(question):
+            logger.info("Pre-LLM DB query block triggered for session %s", state.session_id)
+            if on_step:
+                on_step("Guardian · Input Validation", "tool",
+                        "**Classification:** Database Query\n"
+                        "**Guidance level:** REJECTED\n"
+                        "**No violation** — blocked before LLM call")
+            self._record_turn(state, question, _DB_REFUSAL)
+            return TurnResult(
+                response=_DB_REFUSAL,
+                guidance_level=GuidanceLevel.REJECTED.value,
+                classification=QuestionClassification.DATABASE_QUERY.value,
+                violation_detected=False,
+                session_escalated=False,
+                verifier_passes=True,
+                retries=0,
+                fallback=False,
+                violation_count=0,
+            )
+
+        # 1. Sanitize history before any agent sees it.
+        safe_history = _sanitize_history(state.conversation_history)
+
+        # 2. RAG — run before validation so docs inform classification.
         rag_docs: list = []
         try:
             rag_docs = self._kb.search(question, top=self._config.rag_top_n)
@@ -119,7 +213,7 @@ class Orchestrator:
                 session_id=state.session_id,
                 lab_id=self._config.lab_id,
                 question_text=question,
-                conversation_history=state.conversation_history,
+                conversation_history=safe_history,
                 rag_docs=rag_docs,
             )
         except Exception as e:
@@ -159,6 +253,7 @@ class Orchestrator:
             question=question,
             validation=validation,
             rag_context=rag_context,
+            conversation_history=safe_history,
             on_step=on_step,
         )
 
@@ -218,6 +313,7 @@ class Orchestrator:
         question: str,
         validation: ValidateResult,
         rag_context: str,
+        conversation_history: list[dict],
         on_step: Optional[Callable[[str, str, str], None]] = None,
     ) -> tuple[str, VerifyResult, int, bool]:
         last_feedback: Optional[str] = None
@@ -228,7 +324,7 @@ class Orchestrator:
             try:
                 draft = self._companion.respond(
                     question=question,
-                    conversation_history=state.conversation_history,
+                    conversation_history=conversation_history,
                     learning_summary=state.student_context.summary,
                     avg_hint_level=state.student_context.avg_hint_level,
                     guidance_level=validation.guidance_level.value,
@@ -325,7 +421,7 @@ class Orchestrator:
 _CLASS_LABEL = {
     "CONCEPTUAL": "Conceptual", "PROCEDURAL": "Procedural",
     "CLARIFICATION": "Clarification", "DIRECT_SOLUTION": "Direct Solution",
-    "ANSWER_FARMING": "Answer Farming",
+    "ANSWER_FARMING": "Answer Farming", "DATABASE_QUERY": "Database Query",
 }
 
 

@@ -13,8 +13,15 @@ class CreateSessionResponse(BaseModel):
     resuming: bool
 
 
+# Hard cap on a single student message. Bounds what we persist per turn and
+# what we send to the LLM (classifier, companion, verifier all see it). Kept
+# in sync with api/turn.py (_MAX_QUESTION_LEN) and the textarea maxlength in
+# index.html; app.py mirrors it as MAX_MESSAGE_CHARS for a friendly message.
+MAX_MESSAGE_CHARS = 2000
+
+
 class TurnRequest(BaseModel):
-    message: str
+    message: str = Field(max_length=MAX_MESSAGE_CHARS)
 
 
 # --------------------------------------------------------------- auth (CAS)
@@ -133,6 +140,20 @@ class EnrollmentOut(BaseModel):
     course_id: str
     user: UserOut
     enrolled_at: str
+
+
+class BulkEnrollRowError(BaseModel):
+    line: int  # line number in the uploaded CSV
+    email: str
+    detail: str
+
+
+class BulkEnrollResponse(BaseModel):
+    course_id: str
+    enrolled: list[str]  # emails newly enrolled by this upload
+    already_enrolled: list[str]  # emails that were already in the course
+    created_users: list[str]  # subset of enrolled: placeholder accounts created
+    errors: list[BulkEnrollRowError]
 
 
 # ----------------------------------------------------------- submissions

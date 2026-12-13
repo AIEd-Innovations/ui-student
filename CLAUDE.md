@@ -212,6 +212,11 @@ server/
                                     auth-free route. Validates a CAS ticket,
                                     resolves/creates the user, returns a
                                     session JWT for the client to carry.
+  roster_csv.py                     Pure roster-CSV parser for bulk
+                                    enrollment (email column required,
+                                    name optional; Canvas "Class Roster"
+                                    export works unchanged). Size/row
+                                    caps live here.
   provisioning.py                   Per-course blob container create/delete
                                     and local data/courses/{id}/ cleanup.
                                     Lazy-imports azure.storage.blob.
@@ -240,8 +245,9 @@ server/
                                     blob container.
     admin.py                        /api/v1/admin/users (admin),
                                     /api/v1/admin/courses (instructor),
-                                    /api/v1/admin/courses/{cid}/enroll +
-                                    enrollments (course instructor).
+                                    /api/v1/admin/courses/{cid}/enroll,
+                                    .../enroll/csv (bulk, per-row results)
+                                    + enrollments (course instructor).
                                     Course creation auto-provisions the
                                     blob container; search resources must
                                     be pre-provisioned externally.
@@ -364,6 +370,15 @@ at session start and read by the orchestrator on every turn — there's no
 process-wide `STUDENT_ID` anymore. Course-scoped routes enforce enrollment
 via `require_course_member`. For local dev without a live Cal Poly IdP, set
 `CAS_MOCK=1` (server + client) to run the full flow against a fixed netid.
+
+**Bulk enrollment.** `POST /api/v1/admin/courses/{cid}/enroll/csv` takes a
+roster CSV (parsed by `server/roster_csv.py`) and reuses the same
+get-or-create-placeholder path as single `/enroll`. It returns per-row
+results and is idempotent, so re-uploading a roster after adds/drops is
+safe. Instructors get the CSV from Canvas: Course Analytics → Reports →
+Class Roster → Run Report. Its columns are `Student Name, Student ID,
+Student SIS ID, Email, Section Name`. See the README's "Enrolling students"
+section for the instructor-facing steps.
 
 The legacy un-prefixed routes (`/api/v1/sessions`, `/api/v1/instructor/*`)
 are preserved and resolve to the "default course" created on first boot

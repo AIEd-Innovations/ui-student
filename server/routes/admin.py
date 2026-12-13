@@ -7,6 +7,9 @@
 * ``/admin/courses/{cid}/enroll`` — instructor adds a student by email.
   If the email isn't on the system yet, a placeholder ``student`` row is
   created with ``sso_subject=NULL`` — it binds on first SSO login.
+* ``/admin/courses/{cid}/enroll/csv`` — same, for a whole roster CSV
+  (format in ``server/roster_csv.py``). Per-row results; one bad row
+  doesn't fail the upload.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ import logging
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, UploadFile
 
 from agentic_system.store import SystemStore
 from server.system_store import user_system_store
@@ -27,12 +30,19 @@ from server.auth import (
     require_course_instructor,
     require_instructor,
 )
+from server.roster_csv import (
+    MAX_ROSTER_BYTES,
+    RosterFormatError,
+    parse_roster,
+)
 from server.provisioning import (
     create_course_resources,
     delete_course_resources,
     derive_resource_names,
 )
 from server.schemas import (
+    BulkEnrollResponse,
+    BulkEnrollRowError,
     CourseCreate,
     CourseDeleteResponse,
     CourseOut,
@@ -234,18 +244,7 @@ async def enroll_student(
     instructor, _course = pair
     store: SystemStore = user_system_store(request, instructor)
 
-    student = store.get_user_by_email(body.email)
-    if student is None:
-        student = {
-            "id": str(uuid.uuid4()),
-            "email": body.email,
-            "name": body.name,
-            "sso_subject": None,
-            "role": "student",
-            "created_at": _now_iso(),
-        }
-        store.insert_user(student)
-        logger.info("Created placeholder student %s on enrollment", body.email)
+    student, _created = _get_or_create_student(store, body.email, body.name)
 
     enrolled_at = _now_iso()
     store.insert_enrollment(course_id, student["id"], enrolled_at)
@@ -254,6 +253,77 @@ async def enroll_student(
         user=_user_out(student),
         enrolled_at=enrolled_at,
     )
+
+
+@router.post(
+    "/courses/{course_id}/enroll/csv",
+    response_model=BulkEnrollResponse,
+)
+async def bulk_enroll_csv(
+    course_id: str,
+    file: UploadFile,
+    request: Request,
+    pair: tuple = Depends(require_course_instructor),
+):
+    """Enroll every student in an uploaded roster CSV.
+
+    Returns 400 if the file as a whole is unusable (encoding, missing
+    email header, too large). Otherwise returns 200 with per-row outcomes;
+    invalid or failing rows land in ``errors`` and the rest still enroll.
+    Re-uploading the same roster is safe: existing enrollments are
+    reported as ``already_enrolled``.
+    """
+    instructor, _course = pair
+    store: SystemStore = user_system_store(request, instructor)
+
+    # Read one byte past the cap so oversize files are rejected without
+    # buffering an arbitrarily large upload.
+    data = await file.read(MAX_ROSTER_BYTES + 1)
+    try:
+        parsed = parse_roster(data)
+    except RosterFormatError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+    # Store calls are sync; run the loop off the event loop thread.
+    result = await asyncio.to_thread(
+        _enroll_rows, store, course_id, parsed.rows
+    )
+    result.errors = [
+        BulkEnrollRowError(line=line, email=email, detail=detail)
+        for line, email, detail in parsed.errors
+    ] + result.errors
+    result.errors.sort(key=lambda e: e.line)
+    logger.info(
+        "Bulk enroll into %s by %s: %d enrolled, %d already, %d errors",
+        course_id, instructor.id, len(result.enrolled),
+        len(result.already_enrolled), len(result.errors),
+    )
+    return result
+
+
+def _enroll_rows(store: SystemStore, course_id: str, rows) -> BulkEnrollResponse:
+    result = BulkEnrollResponse(
+        course_id=course_id,
+        enrolled=[], already_enrolled=[], created_users=[], errors=[],
+    )
+    for row in rows:
+        try:
+            student, created = _get_or_create_student(store, row.email, row.name)
+            if store.is_enrolled(course_id, student["id"]):
+                result.already_enrolled.append(row.email)
+                continue
+            store.insert_enrollment(course_id, student["id"], _now_iso())
+            result.enrolled.append(row.email)
+            if created:
+                result.created_users.append(row.email)
+        except Exception:
+            logger.exception("Bulk enroll failed for %s (line %d)", row.email, row.line)
+            result.errors.append(
+                BulkEnrollRowError(
+                    line=row.line, email=row.email, detail="Could not enroll this student"
+                )
+            )
+    return result
 
 
 @router.get(
@@ -289,6 +359,30 @@ async def unenroll_student(
 
 
 # ----------------------------------------------------------- helpers
+def _get_or_create_student(
+    store: SystemStore, email: str, name: str
+) -> tuple[dict, bool]:
+    """Look up a user by email, creating a placeholder student if absent.
+
+    Placeholder rows have ``sso_subject=None`` and bind on first SSO login.
+    Returns ``(user_row, created)``.
+    """
+    student = store.get_user_by_email(email)
+    if student is not None:
+        return student, False
+    student = {
+        "id": str(uuid.uuid4()),
+        "email": email,
+        "name": name,
+        "sso_subject": None,
+        "role": "student",
+        "created_at": _now_iso(),
+    }
+    store.insert_user(student)
+    logger.info("Created placeholder student %s on enrollment", email)
+    return student, True
+
+
 def _user_out(row: dict) -> UserOut:
     return UserOut(
         id=row["id"],
