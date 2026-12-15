@@ -41,13 +41,11 @@ class NativeLLM:
             "model": self._model,
             "messages": messages,
             "temperature": temperature,
+            "max_tokens": max_tokens,
             "stream": False,
         }
-        if response_schema is not None:
-            body["response_format"] = {
-                "type": "json_schema",
-                "json_schema": response_schema,
-            }
+        if json_mode or response_schema is not None:
+            body["response_format"] = {"type": "json_object"}
         payload = json.dumps(body).encode("utf-8")
         url = f"{self._base_url}/chat/completions"
         request = Request(
