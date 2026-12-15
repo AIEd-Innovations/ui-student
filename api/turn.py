@@ -364,6 +364,7 @@ class handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._json({"status": "error", "error": str(exc)}, 400)
         except Exception as exc:
+            import traceback; traceback.print_exc()
             self._json({"status": "error", "error": str(exc)}, 502)
 
     def _cors(self) -> None:
