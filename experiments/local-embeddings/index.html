@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Local embeddings prototype</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; }
+  textarea { width: 100%; min-height: 160px; font: inherit; }
+  input[type=text] { width: 70%; font: inherit; padding: 4px; }
+  .hit { border: 1px solid #ccc; border-radius: 6px; padding: 8px; margin: 8px 0; }
+  .score { color: #555; font-size: 13px; }
+  #status { color: #555; }
+</style>
+</head>
+<body>
+<h1>Local embeddings prototype</h1>
+<p>Paste lab text, then search it by meaning. A small model (all-MiniLM-L6-v2) runs in this browser tab, so the lab text
+never leaves the page. Only the first load downloads the model (about 25 MB), then the browser caches it.</p>
+<p id="status">Loading the model…</p>
+<textarea id="text" placeholder="Paste lab text here"></textarea>
+<p><button id="index" disabled>Index this text</button> <span id="indexed"></span></p>
+<p><input type="text" id="query" placeholder="Ask something, e.g. how do I check my wiring?" disabled>
+   <button id="go" disabled>Search</button></p>
+<div id="results"></div>
+
+<script type="module">
+  import { pipeline } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3';
+
+  const $ = id => document.getElementById(id);
+  let embed, chunks = [], vectors = [];
+
+  // Paragraph-sized pieces, with very long paragraphs cut at about 600 characters.
+  function split(text) {
+    const out = [];
+    for (const para of text.split(/\n\s*\n/)) {
+      const p = para.trim();
+      for (let i = 0; i < p.length; i += 600) if (p.slice(i, i + 600).trim()) out.push(p.slice(i, i + 600));
+    }
+    return out;
+  }
+
+  // Vectors come back normalized, so a dot product is the cosine similarity.
+  const dot = (a, b) => a.reduce((sum, x, i) => sum + x * b[i], 0);
+
+  async function vectorOf(text) {
+    const output = await embed(text, { pooling: 'mean', normalize: true });
+    return Array.from(output.data);
+  }
+
+  try {
+    embed = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
+    $('status').textContent = 'Model ready. Everything below runs in this tab.';
+    $('index').disabled = false;
+  } catch (err) {
+    $('status').textContent = 'Could not load the model: ' + err.message;
+  }
+
+  $('index').onclick = async () => {
+    chunks = split($('text').value);
+    vectors = [];
+    for (const chunk of chunks) vectors.push(await vectorOf(chunk));
+    $('indexed').textContent = `${chunks.length} pieces indexed.`;
+    $('query').disabled = $('go').disabled = !chunks.length;
+  };
+
+  async function search() {
+    const q = await vectorOf($('query').value);
+    const ranked = chunks.map((text, i) => ({ text, score: dot(q, vectors[i]) }))
+      .sort((a, b) => b.score - a.score).slice(0, 3);
+    $('results').replaceChildren(...ranked.map(hit => {
+      const div = document.createElement('div');
+      div.className = 'hit';
+      const score = document.createElement('div');
+      score.className = 'score';
+      score.textContent = `similarity ${hit.score.toFixed(2)}`;
+      const body = document.createElement('div');
+      body.textContent = hit.text;   // text node: nothing pasted is run as HTML
+      div.append(score, body);
+      return div;
+    }));
+  }
+  $('go').onclick = search;
+  $('query').onkeydown = e => { if (e.key === 'Enter') search(); };
+</script>
+</body>
+</html>
