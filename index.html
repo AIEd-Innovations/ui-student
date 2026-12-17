@@ -507,7 +507,9 @@
         <div class="actions">
             <button type="button" onclick="askAbout('work', 'hint', this)">Hint</button>
             <button type="button" onclick="askAbout('work', 'check', this)">Check my work</button>
+            <button type="button" id="submit-work" onclick="submitToInstructor('lab', this)">Submit to my instructor</button>
         </div>
+        <div class="feedback" id="submit-work-note" aria-live="polite"></div>
         <div class="feedback" id="feedback-work" aria-live="polite"></div>
     </div>
     <div class="tab-body" id="body-quiz" role="tabpanel" hidden>
@@ -518,13 +520,14 @@
         </div>
         <div id="quiz-done" hidden>
             <p id="quiz-done-summary"></p>
-            <p>Your answers are saved in this browser. Submitting them to your instructor is not available yet, so copy them if you need to hand them in another way.</p>
+            <p>Your answers are saved in this browser. Submit them when you are ready. You can submit again, and your instructor sees each attempt.</p>
+            <button type="button" id="submit-quiz" onclick="submitToInstructor('quiz', this)">Submit my answers</button>
             <button type="button" onclick="copyAnswers()">Copy my answers</button>
             <button type="button" onclick="document.getElementById('quiz-done').hidden = true">Back to the questions</button>
             <span id="quiz-done-note" aria-live="polite"></span>
         </div>
     </div>
-    <p class="save-note">Saved in this browser and visible to the tutor. Not submitted to your instructor.</p>
+    <p class="save-note">Saved in this browser and visible to the tutor. Your instructor sees it only when you press Submit.</p>
 </section>
 <div id="chat">
 <div id="tutor-head">
@@ -584,6 +587,7 @@
     let ragContext = '';
     let pdfContext = '';
     let openedLab  = null;                       // the lab shown in the panel
+    let labKey     = '';                         // the key it was opened with, needed to hand work in
     let labWork    = { work: '', answers: {}, feedback: {} };  // typed work and tutor feedback
     let userEmail  = '';
     let sessionState  = { question_count: 0, violation_count: 0, escalated: false };
@@ -815,9 +819,43 @@
         document.getElementById('quiz-done').hidden = false;
     }
 
-    async function copyAnswers() {
-        const text = openedLab.quiz.map((q, i) =>
+    // Hand the work in. The text is exactly what the student sees in the box, nothing from the tutor.
+    function _quizText() {
+        return openedLab.quiz.map((q, i) =>
             `${i + 1}. ${q.question}\n${(labWork.answers[q.id] || '').trim() || '(no answer)'}`).join('\n\n');
+    }
+
+    async function submitToInstructor(kind, button) {
+        const note = document.getElementById(kind === 'lab' ? 'submit-work-note' : 'quiz-done-note');
+        saveWork();
+        const content = kind === 'lab' ? labWork.work.trim() : _quizText();
+        if (kind === 'lab' && !content) { note.textContent = 'Write something in "My work" first.'; return; }
+        if (!labKey) { note.textContent = 'Open your lab again with its key, then submit.'; return; }
+        const what = kind === 'lab' ? 'your work' : 'your quiz answers';
+        if (!confirm(`Send ${what} to your instructor? You can send it again later; they see every attempt.`)) return;
+        button.disabled = true;
+        note.textContent = ' Sending…';
+        try {
+            const res = await fetch('/api/submit', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ key: labKey, kind, content }),
+            });
+            if (res.status === 401) { window.location.replace('/login'); return; }
+            const data = await res.json().catch(() => ({}));
+            note.textContent = res.ok
+                ? ` Submitted (attempt ${data.attempt}). Your instructor can see it now.`
+                : ` ${data.error || 'That could not be submitted. Your work is still saved here.'}`;
+        } catch (_) {
+            note.textContent = ' Connection error. Your work is still saved here. Try again.';
+        } finally {
+            button.disabled = false;
+        }
+    }
+
+    async function copyAnswers() {
+        const text = _quizText();
         const note = document.getElementById('quiz-done-note');
         try { await navigator.clipboard.writeText(text); note.textContent = ' Copied.'; }
         catch (_) { note.textContent = ' Could not copy. Select the text in each answer box instead.'; }
@@ -996,6 +1034,7 @@
     function _restoreLab() {
         try {
             const lab = JSON.parse(localStorage.getItem('adfel_lab') || 'null');
+            labKey = localStorage.getItem('adfel_lab_key') || '';
             if (lab) _useLab(lab);
         } catch (_) {}
     }
@@ -1029,7 +1068,11 @@
                 showToast(data.error || 'That lab could not be opened.', 5000);
                 return;
             }
-            try { localStorage.setItem('adfel_lab', JSON.stringify(data)); } catch (_) {}
+            labKey = key;
+            try {
+                localStorage.setItem('adfel_lab', JSON.stringify(data));
+                localStorage.setItem('adfel_lab_key', key);
+            } catch (_) {}
             _useLab(data);
             input.value = '';
             document.getElementById('lab-form').hidden = true;
