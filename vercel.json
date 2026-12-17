@@ -30,6 +30,10 @@
             "use": "@vercel/python"
         },
         {
+            "src": "api/submit.py",
+            "use": "@vercel/python"
+        },
+        {
             "src": "api/turn.py",
             "use": "@vercel/python",
             "config": {
@@ -66,6 +70,10 @@
         {
             "src": "/api/lab",
             "dest": "/api/lab.py"
+        },
+        {
+            "src": "/api/submit",
+            "dest": "/api/submit.py"
         },
         {
             "src": "/api/turn",
