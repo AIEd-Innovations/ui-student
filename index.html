@@ -469,6 +469,8 @@
     #quiz-nav { display: flex; justify-content: space-between; margin-top: 8px; }
     #quiz-nav button { background: none; border: 0; color: #a5b4fc; font: inherit; font-size: 13px; cursor: pointer; }
     #quiz-nav button:disabled { color: #444; cursor: default; }
+    #quiz-done { margin-top: 12px; padding: 10px; border: 1px solid #333; border-radius: 6px; font-size: 13px; }
+    #quiz-done button { margin-right: 8px; }
     .save-note { padding: 8px 28px; font-size: 11px; color: #666; }
     .message .bubble, .message.user .bubble, .message.assistant .bubble { background: none; padding: 2px 14px; }
     .message.user .bubble { color: #aaa; }
@@ -512,7 +514,14 @@
         <div id="quiz-list"></div>
         <div id="quiz-nav">
             <button type="button" id="prev-q" onclick="showQuestion(qIndex - 1)">← Previous</button>
-            <button type="button" id="next-q" onclick="showQuestion(qIndex + 1)">Next →</button>
+            <button type="button" id="next-q" onclick="nextOrFinish()">Next →</button>
+        </div>
+        <div id="quiz-done" hidden>
+            <p id="quiz-done-summary"></p>
+            <p>Your answers are saved in this browser. Submitting them to your instructor is not available yet, so copy them if you need to hand them in another way.</p>
+            <button type="button" onclick="copyAnswers()">Copy my answers</button>
+            <button type="button" onclick="document.getElementById('quiz-done').hidden = true">Back to the questions</button>
+            <span id="quiz-done-note" aria-live="polite"></span>
         </div>
     </div>
     <p class="save-note">Saved in this browser and visible to the tutor. Not submitted to your instructor.</p>
@@ -788,9 +797,30 @@
         qIndex = Math.max(0, Math.min(i, items.length - 1));
         items.forEach((item, n) => { item.hidden = n !== qIndex; });
         document.getElementById('prev-q').disabled = qIndex === 0;
-        document.getElementById('next-q').disabled = qIndex === items.length - 1;
+        document.getElementById('next-q').textContent = qIndex === items.length - 1 ? 'Finish ✓' : 'Next →';
+        document.getElementById('quiz-done').hidden = true;
         _setFocus(openedLab.quiz[qIndex].id);
         _showProgress();
+    }
+
+    function nextOrFinish() {
+        const last = qIndex === openedLab.quiz.length - 1;
+        if (!last) return showQuestion(qIndex + 1);
+        _storeWork();
+        const missing = openedLab.quiz.map((q, i) => (labWork.answers[q.id] || '').trim() ? 0 : i + 1).filter(Boolean);
+        document.getElementById('quiz-done-summary').textContent =
+            `You answered ${openedLab.quiz.length - missing.length} of ${openedLab.quiz.length} questions.` +
+            (missing.length ? ` Not answered yet: ${missing.join(', ')}.` : ' Every question has an answer.');
+        document.getElementById('quiz-done-note').textContent = '';
+        document.getElementById('quiz-done').hidden = false;
+    }
+
+    async function copyAnswers() {
+        const text = openedLab.quiz.map((q, i) =>
+            `${i + 1}. ${q.question}\n${(labWork.answers[q.id] || '').trim() || '(no answer)'}`).join('\n\n');
+        const note = document.getElementById('quiz-done-note');
+        try { await navigator.clipboard.writeText(text); note.textContent = ' Copied.'; }
+        catch (_) { note.textContent = ' Could not copy. Select the text in each answer box instead.'; }
     }
 
     // Spec headings and plain paragraphs, built as text nodes so nothing is run as HTML.
