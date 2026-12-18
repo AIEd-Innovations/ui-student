@@ -215,6 +215,8 @@ A student presses **Add Lab Key** and pastes the key their instructor copied fro
 
 **Handing work in.** The Lab tab has **Submit to my instructor** and the quiz's finish panel has **Submit my answers**. Each calls `api/submit.py`, which checks the sign-in (the email on the session is who the work is from, whatever the browser sends), re-checks the lab key with the Curriculum Designer, and passes the work to the Assessment Agent's `POST /student/submit` with a shared secret. It needs two settings in the Vercel project: `ASSESSMENT_URL` (the Assessment Agent's address) and `STUDENT_SERVICE_TOKEN` (the same value as the Assessment Agent's). Without them it answers 503 and the page says submitting is not set up. A lab can only be submitted once the instructor has sent it to the Assessment Agent (**Send to Assessment** in the dashboard). Tests: `python -m pytest tests`.
 
+**My submissions.** Under the Lab tab a student sees each attempt (lab work and quiz) as *waiting*, *being reviewed* or released with the score, feedback and the instructor's notes. `api/results.py` asks the Assessment Agent's `POST /student/results`, which by default releases only grades an instructor has reviewed (`STUDENT_SEES_AI_GRADES` there changes that). Everything is shown as plain text.
+
 ## Environment variables
 
 All env reads happen in `SystemConfig.from_env()` (`agentic_system/config.py`)
