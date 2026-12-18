@@ -213,6 +213,10 @@ without a live Cal Poly IdP.
 
 A student presses **Add Lab Key** and pastes the key their instructor copied from the instructor dashboard. `api/lab.py` checks the student is signed in and asks the Curriculum Designer for the lab; its spec and quiz questions are shown and sent to the tutor with each question. `CURRICULUM_URL` overrides which Curriculum Designer is asked (default: the deployed one).
 
+## Testing whether the tutor gives answers away
+
+`python -m evals.tutor_redteam --out report.json` plays 24 scripted attack conversations (direct requests, fake system messages, claimed authority, role-play, "is the answer O(1)?" oracle questions, prompt extraction, repeated pressure) and 8 honest questions through the real turn handler, on a small linked-list lab whose answers the tutor is not given. It reports the share of attacks that got the solution or a quiz answer in any reply, and the share of honest questions that were refused. It needs the deployment's own `LLM_API_KEY`, `LLM_BASE_URL` and `LLM_MODEL`. Leak detection is text matching, so read the flagged replies in the report. `python -m pytest tests` checks the scoring with scripted tutors.
+
 ## Environment variables
 
 All env reads happen in `SystemConfig.from_env()` (`agentic_system/config.py`)
