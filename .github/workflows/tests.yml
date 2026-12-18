@@ -1,0 +1,20 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The Vercel functions use only the standard library; the tests need pytest.
+      - run: pip install pytest
+      # Runs the tests in tests/ once they exist (added by the submit and red-team PRs).
+      - run: |
+          if [ -d tests ]; then python -m pytest -q tests; else echo "no tests/ folder yet"; fi
