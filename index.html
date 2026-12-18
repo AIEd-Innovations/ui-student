@@ -344,6 +344,7 @@
     /* ---- tutor column: notes tied to the lab rather than chat bubbles ---- */
     #tutor-head { padding: 12px 24px; border-bottom: 1px solid #1e1e1e; }
     #tutor-head strong { display: block; font-size: 14px; color: #f0f0f0; }
+    #notes-status { display: block; margin-top: 2px; font-size: 11px; color: #777; }
     #looking-at { font-size: 12px; color: #a5b4fc; }
     .avatar { display: none; }
     .message, .message.user, .message.assistant { align-self: stretch; flex-direction: column; max-width: 780px; }
@@ -533,6 +534,7 @@
 <div id="tutor-head">
     <strong>Lab tutor</strong>
     <span id="looking-at" aria-live="polite">Hints only. Open a lab to work on it together.</span>
+    <span id="notes-status" aria-live="polite" hidden></span>
 </div>
 <div id="messages">
     <div class="welcome" id = "welcome">
@@ -577,6 +579,109 @@
 </div>
 </div>
 </main>
+
+<!-- Searches the lecture notes the instructor shared, inside the browser. Run as a worker so it never freezes the page.
+     The model (bge-small, about 33 MB) is downloaded once and kept by the browser; the notes' pieces and their numbers
+     are kept in IndexedDB so the next visit skips the work. Only the few pieces that match a question leave this tab,
+     as plain text in the tutor request. -->
+<script type="text/plain" id="notes-worker">
+import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.6';
+env.allowLocalModels = false;
+
+const MODEL = 'Xenova/bge-small-en-v1.5';
+const QUERY_PREFIX = 'Represent this sentence for searching relevant passages: ';
+const CHUNK = 800, OVERLAP = 150, BATCH = 16;
+let extractor = null, chunks = [], vectors = null, dim = 0;
+
+const getExtractor = async () => extractor ||= await pipeline('feature-extraction', MODEL);
+
+function split(name, text) {
+  const out = [];
+  for (let start = 0; start < text.length; start += CHUNK - OVERLAP) {
+    let end = Math.min(start + CHUNK, text.length);
+    const piece = text.slice(start, end).trim();
+    if (piece.length > 40) out.push({ name, text: piece });
+    if (end >= text.length) break;
+  }
+  return out;
+}
+
+async function embed(texts) {
+  const extract = await getExtractor();
+  const out = await extract(texts, { pooling: 'cls', normalize: true });
+  dim = out.dims[1];
+  return out.data;
+}
+
+async function digest(text) {
+  const bytes = new TextEncoder().encode(MODEL + '\n' + text);
+  const hash = await crypto.subtle.digest('SHA-256', bytes);
+  return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+const open = () => new Promise((resolve, reject) => {
+  const req = indexedDB.open('adfel-notes', 1);
+  req.onupgradeneeded = () => req.result.createObjectStore('index');
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+const idb = async (mode, fn) => {
+  try {
+    const db = await open();
+    return await new Promise((resolve, reject) => {
+      const request = fn(db.transaction('index', mode).objectStore('index'));
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  } catch (_) { return undefined; }   // private browsing and the like: just do the work each time
+};
+
+async function index(docs) {
+  chunks = docs.flatMap(d => split(d.name, d.text));
+  vectors = null;
+  if (!chunks.length) return { pieces: 0 };
+  const key = await digest(chunks.map(c => c.text).join('\n'));
+  const cached = await idb('readonly', store => store.get(key));
+  if (cached && cached.dim && cached.vectors.length === cached.dim * chunks.length) {
+    vectors = cached.vectors; dim = cached.dim;
+    await getExtractor();   // the query still needs the model
+    return { pieces: chunks.length, cached: true };
+  }
+  const all = [];
+  for (let i = 0; i < chunks.length; i += BATCH) {
+    all.push(await embed(chunks.slice(i, i + BATCH).map(c => c.text)));
+    postMessage({ type: 'progress', done: Math.min(i + BATCH, chunks.length), total: chunks.length });
+  }
+  vectors = new Float32Array(chunks.length * dim);
+  let offset = 0;
+  for (const part of all) { vectors.set(part, offset); offset += part.length; }
+  await idb('readwrite', store => store.put({ dim, vectors }, key));
+  return { pieces: chunks.length };
+}
+
+async function search(query, k, minScore) {
+  if (!vectors) return [];
+  const q = await embed([QUERY_PREFIX + query]);
+  const scored = [];
+  for (let i = 0; i < chunks.length; i++) {
+    let dot = 0;
+    for (let d = 0; d < dim; d++) dot += q[d] * vectors[i * dim + d];
+    scored.push({ i, dot });
+  }
+  scored.sort((a, b) => b.dot - a.dot);
+  return scored.slice(0, k).filter(s => s.dot >= minScore)
+    .map(s => ({ name: chunks[s.i].name, text: chunks[s.i].text, score: s.dot }));
+}
+
+onmessage = async ({ data }) => {
+  try {
+    if (data.type === 'index') postMessage({ type: 'ready', id: data.id, ...(await index(data.docs)) });
+    else if (data.type === 'search') postMessage({ type: 'found', id: data.id, hits: await search(data.query, data.k, data.minScore) });
+  } catch (error) {
+    postMessage({ type: 'failed', id: data.id, message: String(error && error.message || error) });
+  }
+};
+</script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
     pdfjsLib.GlobalWorkerOptions.workerSrc =
@@ -1035,7 +1140,7 @@
         try {
             const lab = JSON.parse(localStorage.getItem('adfel_lab') || 'null');
             labKey = localStorage.getItem('adfel_lab_key') || '';
-            if (lab) _useLab(lab);
+            if (lab) { _useLab(lab); void loadLectureNotes(); }
         } catch (_) {}
     }
 
@@ -1074,6 +1179,7 @@
                 localStorage.setItem('adfel_lab_key', key);
             } catch (_) {}
             _useLab(data);
+            void loadLectureNotes();
             input.value = '';
             document.getElementById('lab-form').hidden = true;
         } catch (_) {
@@ -1170,8 +1276,88 @@
     }
 
     // Returns the tutor's reply, {error} to show the student, or null when signed out.
+
+    // ---- lecture notes ----------------------------------------------------------
+    // The instructor can share lecture material with a lab. It is searched here, in the browser: each question
+    // brings back the few best pieces, and only those are added to what the tutor is sent.
+    const NOTES_PIECES = 3, NOTES_MIN_SCORE = 0.55;   // 0.55 kept every on-topic question in a first check
+    let notes = { worker: null, state: 'none', pending: new Map(), next: 1 };
+
+    function _notesStatus(text) {
+        const el = document.getElementById('notes-status');
+        el.textContent = text;
+        el.hidden = !text;
+    }
+
+    function _notesCall(message) {
+        return new Promise((resolve, reject) => {
+            const id = notes.next++;
+            notes.pending.set(id, { resolve, reject });
+            notes.worker.postMessage({ ...message, id });
+        });
+    }
+
+    function _notesStop() {
+        if (notes.worker) notes.worker.terminate();
+        notes = { worker: null, state: 'none', pending: new Map(), next: 1 };
+        _notesStatus('');
+    }
+
+    async function loadLectureNotes() {
+        _notesStop();
+        if (!openedLab || !labKey) return;
+        const lab = openedLab.lab_id;
+        try {
+            const res = await fetch('/api/materials', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ key: labKey }),
+            });
+            if (!res.ok) return;
+            const data = await res.json();
+            const docs = (data.files || []).map(f => ({ name: f.filename, text: f.text })).filter(d => d.text.trim());
+            if (!docs.length || !openedLab || openedLab.lab_id !== lab) return;
+            const source = document.getElementById('notes-worker').textContent;
+            const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+            const worker = new Worker(url, { type: 'module' });
+            URL.revokeObjectURL(url);
+            notes.worker = worker;
+            notes.state = 'loading';
+            worker.onmessage = ({ data: m }) => {
+                if (worker !== notes.worker) return;
+                if (m.type === 'progress') return _notesStatus(`Lecture notes: getting ready (${m.done} of ${m.total})`);
+                const waiting = notes.pending.get(m.id);
+                if (!waiting) return;
+                notes.pending.delete(m.id);
+                if (m.type === 'failed') waiting.reject(new Error(m.message)); else waiting.resolve(m);
+            };
+            worker.onerror = () => { notes.state = 'failed'; _notesStatus(''); notes.pending.forEach(p => p.reject(new Error('worker'))); };
+            _notesStatus('Lecture notes: getting ready…');
+            const ready = await _notesCall({ type: 'index', docs });
+            if (worker !== notes.worker) return;
+            notes.state = ready.pieces ? 'ready' : 'none';
+            _notesStatus(ready.pieces ? `Lecture notes: ${ready.pieces} pieces ready` : '');
+        } catch (_) {
+            notes.state = 'failed';
+            _notesStatus('');   // the tutor still works without the notes
+        }
+    }
+
+    // The best pieces of the notes for this question, as text for the tutor, or ''.
+    async function _lectureNotesFor(question) {
+        if (notes.state !== 'ready') return '';
+        try {
+            const reply = await _notesCall({ type: 'search', query: question.slice(0, 600), k: NOTES_PIECES, minScore: NOTES_MIN_SCORE });
+            if (!reply.hits.length) return '';
+            return 'Lecture notes that may help with this question (from your instructor)\n'
+                + reply.hits.map(h => `[${h.name}]\n${h.text}`).join('\n\n');
+        } catch (_) { return ''; }
+    }
+
     async function _turn(question) {
         _updateContext();   // include whatever is in the lab panel right now
+        const lectureNotes = await _lectureNotesFor(question);
         try {
             const res = await fetch('/api/turn', {
                 method: 'POST',
@@ -1183,7 +1369,7 @@
                     conversation_history: history.slice(-12).map(({ role, content }) => ({ role, content })),
                     learning_summary: learningSummary,
                     hint_levels: hintLevels,
-                    rag_context: ragContext,
+                    rag_context: [ragContext, lectureNotes].filter(Boolean).join('\n\n'),
                 }),
             });
 
