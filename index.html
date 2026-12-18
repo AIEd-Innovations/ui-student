@@ -472,6 +472,12 @@
     #quiz-done { margin-top: 12px; padding: 10px; border: 1px solid #333; border-radius: 6px; font-size: 13px; }
     #quiz-done button { margin-right: 8px; }
     .save-note { padding: 8px 28px; font-size: 11px; color: #666; }
+    #my-grades { padding: 8px 28px 16px; font-size: 13px; }
+    #my-grades h3 { font-size: 13px; margin: 0 0 6px; color: #aaa; }
+    #my-grades button { margin-left: 8px; }
+    #my-grades .attempt { border-top: 1px solid #2a2a2a; padding: 6px 0; }
+    #my-grades .attempt strong { color: #f0f0f0; }
+    #my-grades ul { margin: 4px 0 4px 18px; padding: 0; }
     .message .bubble, .message.user .bubble, .message.assistant .bubble { background: none; padding: 2px 14px; }
     .message.user .bubble { color: #aaa; }
     #chips .suggestion-btn { padding: 4px 12px; font-size: 12px; }
@@ -528,6 +534,10 @@
         </div>
     </div>
     <p class="save-note">Saved in this browser and visible to the tutor. Your instructor sees it only when you press Submit.</p>
+    <div id="my-grades" hidden>
+        <h3>My submissions <button type="button" id="grades-refresh" onclick="loadMyGrades()">Refresh</button></h3>
+        <div id="my-grades-list" aria-live="polite"></div>
+    </div>
 </section>
 <div id="chat">
 <div id="tutor-head">
@@ -847,10 +857,75 @@
             note.textContent = res.ok
                 ? ` Submitted (attempt ${data.attempt}). Your instructor can see it now.`
                 : ` ${data.error || 'That could not be submitted. Your work is still saved here.'}`;
+            if (res.ok) void loadMyGrades();
         } catch (_) {
             note.textContent = ' Connection error. Your work is still saved here. Try again.';
         } finally {
             button.disabled = false;
+        }
+    }
+
+    // ---- my submissions and grades --------------------------------------------------
+    // Everything is built with textContent, so nothing a grader or instructor wrote can run as HTML.
+    function _el(tag, text, className) {
+        const e = document.createElement(tag);
+        if (text !== undefined) e.textContent = text;
+        if (className) e.className = className;
+        return e;
+    }
+
+    function _attemptView(label, a) {
+        const box = _el('div', undefined, 'attempt');
+        const when = new Date(a.submitted_at);
+        const stamp = isNaN(when) ? '' : ` (${when.toLocaleString()})`;
+        box.appendChild(_el('strong', `${label}, attempt ${a.attempt}${stamp}: `));
+        if (a.state === 'waiting') {
+            box.appendChild(document.createTextNode('waiting for your instructor.'));
+        } else if (a.state === 'in_review') {
+            box.appendChild(document.createTextNode('being reviewed. You will see your grade here when it is released.'));
+        } else {
+            box.appendChild(document.createTextNode(`${a.score} of ${a.max_score}`
+                + (a.reviewed_by_instructor ? ' (reviewed by your instructor)' : ' (automatic grade, not yet reviewed)')));
+            if (a.instructor_notes) box.appendChild(_el('p', 'Instructor: ' + a.instructor_notes));
+            if (a.feedback && a.feedback.summary) box.appendChild(_el('p', a.feedback.summary));
+            for (const [title, items] of [['What went well', a.feedback && a.feedback.strengths],
+                                          ['To improve', a.feedback && a.feedback.improvements],
+                                          ['Next steps', a.feedback && a.feedback.next_steps]]) {
+                if (!items || !items.length) continue;
+                box.appendChild(_el('div', title));
+                const list = _el('ul');
+                items.forEach(i => list.appendChild(_el('li', i)));
+                box.appendChild(list);
+            }
+            if (a.criteria && a.criteria.length) {
+                const list = _el('ul');
+                a.criteria.forEach(c => list.appendChild(_el('li', `${c.name}: ${c.score} of ${c.max_points}` + (c.justification ? `. ${c.justification}` : ''))));
+                box.appendChild(list);
+            }
+        }
+        return box;
+    }
+
+    async function loadMyGrades() {
+        const panel = document.getElementById('my-grades');
+        const list  = document.getElementById('my-grades-list');
+        if (!openedLab || !labKey) { panel.hidden = true; return; }
+        try {
+            const res = await fetch('/api/results', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ key: labKey }),
+            });
+            if (res.status === 401) { window.location.replace('/login'); return; }
+            const data = await res.json().catch(() => ({}));
+            list.replaceChildren();
+            if (!res.ok) { panel.hidden = true; return; }   // not set up, or nothing sent for grading yet: show nothing
+            const attempts = [...(data.lab || []).map(a => ['Lab work', a]), ...(data.quiz || []).map(a => ['Quiz', a])];
+            panel.hidden = attempts.length === 0;
+            attempts.forEach(([label, a]) => list.appendChild(_attemptView(label, a)));
+        } catch (_) {
+            panel.hidden = true;
         }
     }
 
@@ -1035,7 +1110,7 @@
         try {
             const lab = JSON.parse(localStorage.getItem('adfel_lab') || 'null');
             labKey = localStorage.getItem('adfel_lab_key') || '';
-            if (lab) _useLab(lab);
+            if (lab) { _useLab(lab); void loadMyGrades(); }
         } catch (_) {}
     }
 
@@ -1074,6 +1149,7 @@
                 localStorage.setItem('adfel_lab_key', key);
             } catch (_) {}
             _useLab(data);
+            void loadMyGrades();
             input.value = '';
             document.getElementById('lab-form').hidden = true;
         } catch (_) {
