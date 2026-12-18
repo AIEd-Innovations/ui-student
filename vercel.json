@@ -34,6 +34,10 @@
             "use": "@vercel/python"
         },
         {
+            "src": "api/materials.py",
+            "use": "@vercel/python"
+        },
+        {
             "src": "api/turn.py",
             "use": "@vercel/python",
             "config": {
@@ -74,6 +78,10 @@
         {
             "src": "/api/submit",
             "dest": "/api/submit.py"
+        },
+        {
+            "src": "/api/materials",
+            "dest": "/api/materials.py"
         },
         {
             "src": "/api/turn",

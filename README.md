@@ -215,6 +215,8 @@ A student presses **Add Lab Key** and pastes the key their instructor copied fro
 
 **Handing work in.** The Lab tab has **Submit to my instructor** and the quiz's finish panel has **Submit my answers**. Each calls `api/submit.py`, which checks the sign-in (the email on the session is who the work is from, whatever the browser sends), re-checks the lab key with the Curriculum Designer, and passes the work to the Assessment Agent's `POST /student/submit` with a shared secret. It needs two settings in the Vercel project: `ASSESSMENT_URL` (the Assessment Agent's address) and `STUDENT_SERVICE_TOKEN` (the same value as the Assessment Agent's). Without them it answers 503 and the page says submitting is not set up. A lab can only be submitted once the instructor has sent it to the Assessment Agent (**Send to Assessment** in the dashboard). Tests: `python -m pytest tests`.
 
+**Lecture notes.** If the instructor shared lecture material with the lab (Upload Material, "Share with students"), the page fetches its text through `api/materials.py` after the lab opens and searches it in the browser: a Web Worker loads the `bge-small-en-v1.5` model through transformers.js (about 33 MB, downloaded once from jsDelivr and Hugging Face and then kept by the browser), splits the notes into pieces, and keeps the numbers for each piece in IndexedDB so the next visit is instant. For each question to the tutor, the 3 best pieces scoring at least 0.55 are added to the tutor request as plain text; an off-topic question adds nothing. Without shared material or if anything fails, the tutor works exactly as before.
+
 ## Environment variables
 
 All env reads happen in `SystemConfig.from_env()` (`agentic_system/config.py`)
